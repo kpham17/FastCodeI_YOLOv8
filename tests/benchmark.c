@@ -6,7 +6,8 @@
 
 
 #include "../include/silu.h"
-#include "../include/mmm_4x48.h"
+//#include "../include/mmm_4x48.h"
+#include "../include/conv2D.h"
 
 #define SILU_FLOPS 16
 #define CONV_FLOPS 2
@@ -92,12 +93,141 @@ void test_MMM(int m, int k, int n){
     free(c);
 }
 
+// HW -> height and width
+void test_conv_1(int HW, int C){
+    unsigned long long t0, t1, sum;
+    float *a, *b, *c;
+
+    int input_size = HW * HW * C;
+    int kernel_size = C * C;
+
+    int totalFLOPS = 2 * input_size * C;
+    a = (float *)_mm_malloc((size_t)input_size sizeof(float), 64);
+    b = (float *)_mm_malloc((size_t)kernel_size * sizeof(float), 64);
+    c = (float *)_mm_malloc((size_t)input_size * sizeof(float), 64);
+     //initialize A
+    for (int i = 0; i != input_size; ++i){
+        a[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize B
+    for (int i = 0; i != kernel_size; ++i){
+        b[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize C
+    for (int i = 0; i != input_size; ++i){
+        c[i] = 0.0;
+    }
+    printf("Conv1: \t%d \t %d\t %d\t  %d\t", HW, HW, C, totalFLOPS);
+    
+    sum = 0; 
+    for (int runs = 0; runs != RUNS; ++runs){
+        t0 = rdtsc();
+        conv_1x1(a, HW, HW, C, b, C);
+        t1 = rdtsc();
+        sum += (t1 - t0);
+    }
+
+    printf(" %lf\t %lf\n", (double)(sum/(RUNS)), ((double)totalFLOPS)/(((double)  sum/(RUNS))));
+
+    free(a);
+    free(b);
+    free(c);
+}
+
+
+// HW -> height and width
+void test_conv_3s1(int HW, int C){
+    unsigned long long t0, t1, sum;
+    float *a, *b, *c;
+
+    int input_size = HW * HW * C;
+    int kernel_size = C * C;
+    int output_size = HW * HW * C;
+
+    int totalFLOPS = 2 * output_size * C * 9;
+    a = (float *)_mm_malloc((size_t)input_size sizeof(float), 64);
+    b = (float *)_mm_malloc((size_t)kernel_size * sizeof(float), 64);
+    c = (float *)_mm_malloc((size_t)output_size * sizeof(float), 64);
+     //initialize A
+    for (int i = 0; i != input_size; ++i){
+        a[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize B
+    for (int i = 0; i != kernel_size; ++i){
+        b[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize C
+    for (int i = 0; i != output_size; ++i){
+        c[i] = 0.0;
+    }
+    printf("Conv3s1: \t%d \t %d\t %d\t  %d\t", HW, HW, C, totalFLOPS);
+    
+    sum = 0; 
+    for (int runs = 0; runs != RUNS; ++runs){
+        t0 = rdtsc();
+        conv_3x3(a, HW, HW, C, b, C, 1)
+        t1 = rdtsc();
+        sum += (t1 - t0);
+    }
+
+    printf(" %lf\t %lf\n", (double)(sum/(RUNS)), ((double)totalFLOPS)/(((double)  sum/(RUNS))));
+
+    free(a);
+    free(b);
+    free(c);
+}
+
+// HW -> height and width
+void test_conv_3s2(int HW, int C){
+    unsigned long long t0, t1, sum;
+    float *a, *b, *c;
+
+    int input_size = HW * HW * C;
+    int kernel_size = C * C;
+    int output_size = HW * HW * C / 4;
+
+    int totalFLOPS = 2 * output_size * C * 9;
+    a = (float *)_mm_malloc((size_t)input_size sizeof(float), 64);
+    b = (float *)_mm_malloc((size_t)kernel_size * sizeof(float), 64);
+    c = (float *)_mm_malloc((size_t)output_size * sizeof(float), 64);
+     //initialize A
+    for (int i = 0; i != input_size; ++i){
+        a[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize B
+    for (int i = 0; i != kernel_size; ++i){
+        b[i] = ((double) rand())/ ((double) RAND_MAX);
+    }
+    //initialize C
+    for (int i = 0; i != output_size; ++i){
+        c[i] = 0.0;
+    }
+    printf("Conv3s2: \t%d \t %d\t %d\t  %d\t", HW, HW, C, totalFLOPS);
+    
+    sum = 0; 
+    for (int runs = 0; runs != RUNS; ++runs){
+        t0 = rdtsc();
+        conv_3x3(a, HW, HW, C, b, C, 2)
+        t1 = rdtsc();
+        sum += (t1 - t0);
+    }
+
+    printf(" %lf\t %lf\n", (double)(sum/(RUNS)), ((double)totalFLOPS)/(((double)  sum/(RUNS))));
+
+    free(a);
+    free(b);
+    free(c);
+}
+
 int main(){
     // SILU
-    test_SILU(32, 64);
+    test_SILU(320, 64);
     // Since is 4x48 kernel, m = 4, n = 48, k is the only thing we can change
     test_MMM(4, 256, 48);
-    
+
+    test_conv_1(320, 64);
+    test_conv_3s1(320, 64);
+    test_conv_3s2(320, 64);
     return 0;
 }
 
