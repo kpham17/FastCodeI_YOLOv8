@@ -1,36 +1,51 @@
 CC ?= gcc
-CFLAGS ?= -std=c11 -march=native -O3 -mavx2 -mfma -mavx512f
+CFLAGS ?= -std=c11 -march=native -O3 -mavx2 -mfma -mavx512f -fno-fast-math -ffp-contract=off
 LDLIBS ?= -lm
 PYTHON ?= python3
 TEST_BIN = test_correctness.x test_conv_strided.x benchmark.x
-HEADERS = include/conv2D.h include/silu.h include/mmm_4x48.h
 KERNEL_LIB = kernels/libfastkernels.so
 KERNEL_SRC = kernels/batchnorm_maxpool_skeleton.c
 KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
+P0_BUILD = build/p0
+P0_AVX = kernels/conv2D_newest.c kernels/conv_layer.c kernels/silu.c kernels/yolov8s_params.c
+P0_HEADERS = include/conv2D_newest.h include/conv_layer.h include/silu.h include/silu_v2.h \
+	include/yolov8s_p0_layers.def include/memory_layout.h kernels/memory_kernels_internal.h
+P0_POOL = $(P0_BUILD)/test_p0_pool.x
+P0_MEMORY = $(P0_BUILD)/test_p0_memory.x
+P0_IMAGE ?= 640
+P0_CPU ?= 0
+P0_SANFLAGS ?= -std=c11 -O1 -g -march=native -mavx2 -mfma -mavx512f \
+	-fno-fast-math -ffp-contract=off -fno-omit-frame-pointer -fsanitize=address,undefined
 
-.PHONY: all test kernels benchmark-strided benchmark-kernels benchmark-libtorch check-upconcat benchmark-upconcat clean
+.PHONY: all test kernels check-p0 check-p0-sanitize benchmark-p0 benchmark-strided benchmark-kernels benchmark-libtorch clean
 
 all: $(TEST_BIN)
 
-test_correctness.x: tests/test_correctness.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+test_correctness.x: tests/test_correctness.c $(P0_AVX) $(P0_HEADERS) $(KERNEL_SRC) $(KERNEL_HEADERS)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(KERNEL_SRC) $(LDLIBS)
 
-test_conv_strided.x: tests/test_conv_strided.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+test_conv_strided.x: tests/test_conv_strided.c kernels/conv2D_newest.c $(P0_HEADERS)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< kernels/conv2D_newest.c $(LDLIBS)
 
-benchmark_conv_strided.x: tests/benchmark_conv_strided.c include/conv2D.h include/mmm_4x48.h
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+$(P0_BUILD):
+	mkdir -p $@
+
+$(P0_POOL): tests/test_p0_pool.c $(KERNEL_SRC) $(KERNEL_HEADERS) | $(P0_BUILD)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(KERNEL_SRC) $(LDLIBS)
+
+benchmark.x benchmark_conv_strided.x: tests/benchmark.c $(P0_AVX) $(P0_HEADERS)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(LDLIBS)
+
+benchmark-p0: benchmark.x
+	taskset -c $(P0_CPU) ./benchmark.x $(P0_IMAGE)
 
 benchmark-strided: benchmark_conv_strided.x
-	./benchmark_conv_strided.x
-
-benchmark.x: tests/benchmark.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+	taskset -c $(P0_CPU) ./benchmark_conv_strided.x $(P0_IMAGE) --views
 
 kernels: $(KERNEL_LIB)
 
-$(KERNEL_LIB): $(KERNEL_SRC) $(KERNEL_HEADERS)
-	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(KERNEL_SRC)
+$(KERNEL_LIB): $(KERNEL_SRC) $(KERNEL_HEADERS) $(P0_AVX) $(P0_HEADERS)
+	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o $@ $(KERNEL_SRC) $(P0_AVX) $(LDLIBS)
 
 benchmark-kernels: benchmark_batchnorm_maxpool.x
 	taskset -c $${KERNEL_CPU:-0} ./benchmark_batchnorm_maxpool.x $${KERNEL_CPU:-0}
@@ -56,15 +71,30 @@ benchmark_batchnorm_maxpool.x: benchmarks/bench_batchnorm_maxpool.c $(KERNEL_SRC
 	$(CC) $(CFLAGS) -Iinclude -o $@ benchmarks/bench_batchnorm_maxpool.c \
 		$(KERNEL_SRC) $(LDLIBS)
 
-test: $(TEST_BIN)
+test: check-p0
+
+check-p0: test_correctness.x test_conv_strided.x $(P0_POOL) $(P0_MEMORY)
 	./test_correctness.x
 	./test_conv_strided.x
-	./benchmark.x
+	./$(P0_POOL)
+	./$(P0_MEMORY)
+
+check-p0-sanitize: | $(P0_BUILD)
+	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_conv_strided.c kernels/conv2D_newest.c $(LDLIBS) -o $(P0_BUILD)/conv_san.x
+	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_correctness.c $(P0_AVX) $(KERNEL_SRC) $(LDLIBS) -o $(P0_BUILD)/layer_san.x
+	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_p0_pool.c $(KERNEL_SRC) $(LDLIBS) -o $(P0_BUILD)/pool_san.x
+	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_p0_memory.c $(KERNEL_SRC) $(MEMORY_SRC) $(LDLIBS) -o $(P0_BUILD)/memory_san.x
+	./$(P0_BUILD)/conv_san.x
+	./$(P0_BUILD)/layer_san.x
+	./$(P0_BUILD)/pool_san.x
+	./$(P0_BUILD)/memory_san.x --small
 
 clean:
 	rm -f $(TEST_BIN) benchmark_conv_strided.x benchmark_batchnorm_maxpool.x \
 		benchmark_libtorch_kernels.x \
-		$(KERNEL_LIB) $(CHUNK_OBJ) $(CHUNK_LIB) $(CHUNK_TEST_BIN)
+		$(KERNEL_LIB) $(CHUNK_OBJ) $(CHUNK_LIB) $(CHUNK_TEST_BIN) \
+		$(P0_POOL) $(P0_MEMORY) $(P0_BUILD)/conv_san.x $(P0_BUILD)/layer_san.x \
+		$(P0_BUILD)/pool_san.x $(P0_BUILD)/memory_san.x
 
 # Materialized NHWC channel halves; ece020 AVX2 / AVX-512F target.
 CHUNK_CFLAGS ?= -O3 -std=c11 -Wall -Wextra -Wpedantic -mtune=skylake-avx512
@@ -100,11 +130,11 @@ bench_chunk_nhwc.x: benchmarks/bench_chunk_nhwc.c $(CHUNK_HEADER) $(CHUNK_LIB)
 bench-chunk: bench_chunk_nhwc.x
 	taskset -c $(CHUNK_CPU) ./bench_chunk_nhwc.x 1
 
-bench_chunk_consumers.x: benchmarks/bench_chunk_consumers.c $(CHUNK_HEADER) $(CHUNK_LIB) include/conv2D.h include/mmm_4x48.h include/mmm_4x24.h include/silu.h
-	$(CC) $(CFLAGS) -fno-fast-math -ffp-contract=off -Iinclude $< $(CHUNK_LIB) -o $@ $(LDLIBS)
+bench_chunk_consumers.x: benchmarks/bench_chunk_consumers.c $(CHUNK_HEADER) $(CHUNK_LIB) kernels/conv2D_newest.c $(P0_HEADERS)
+	$(CC) $(CFLAGS) -Iinclude $< $(CHUNK_LIB) kernels/conv2D_newest.c -o $@ $(LDLIBS)
 
 bench-chunk-consumers: bench_chunk_consumers.x
-	taskset -c $(CHUNK_CPU) ./bench_chunk_consumers.x 1
+	taskset -c $(CHUNK_CPU) ./bench_chunk_consumers.x
 
 check-chunk-sanitize:
 	$(CC) -std=c11 -O1 -g -mtune=skylake-avx512 -fno-omit-frame-pointer \
@@ -116,3 +146,6 @@ kernels: $(CHUNK_LIB)
 test: check-chunk
 
 include memory_kernels.mk
+
+$(P0_MEMORY): tests/test_p0_memory.c $(KERNEL_SRC) $(KERNEL_HEADERS) $(MEMORY_LIB) | $(P0_BUILD)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(KERNEL_SRC) $(MEMORY_LIB) $(LDLIBS)

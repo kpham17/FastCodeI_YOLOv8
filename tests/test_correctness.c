@@ -1,205 +1,125 @@
+#include "batchnorm.h"
+#include "conv_layer.h"
+#include "silu.h"
+#include "silu_v2.h"
+
+#include <immintrin.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../include/conv2D.h"
-#include "../include/silu.h"
-
-#define CHECK(condition, message)                                      \
-    do {                                                               \
-        if (!(condition)) {                                            \
-            fprintf(stderr, "FAIL: %s (line %d)\n", message, __LINE__); \
-            return 1;                                                  \
-        }                                                              \
-    } while (0)
-
-static float test_value(int i)
+static double reference_silu(double x)
 {
-    return (float)((i * 17) % 23 - 11) * 0.025f;
+    return x / (1.0 + exp(-x));
 }
 
-static int close_enough(float actual, float expected, float atol, float rtol)
+static int check_silu(void)
 {
-    int i = isfinite(actual) &&
-           fabsf(actual - expected) <= atol + rtol * fabsf(expected);
-    //if (!i){
-    //  printf("%f %f\n", actual, expected);
-    //}
-    return i;
-}
-
-static int test_silu(void)
-{
-    const int H = 1, W = 7, C = 16;
-    const int count = H * W * C;
-    float *input = (float *)_mm_malloc(count * sizeof(float), 64);
-    float* actual = (float *)_mm_malloc(count * sizeof(float), 64);   
-
-    CHECK(input != NULL, "allocate SiLU input");
-
-    for (int i = 0; i < count; ++i) {
-        input[i] = -6.0f + 12.0f * (float)i / (float)(count - 1);
+    float input[137], output[137];
+    double worst = 0.0;
+    for (size_t count = 0; count <= 137; ++count) {
+        for (size_t i = 0; i < 137; ++i) {
+            input[i] = ((int)((i * 3571 + count * 7919) % 2001) - 1000) / 40.0f;
+            output[i] = NAN;
+        }
+        input[3] = -100.0f;
+        input[6] = 100.0f;
+        input[8] = -0.0f;
+        input[10] = -0.00001f;
+        input[11] = 0.00001f;
+        silu_f32(input, output, count);
+        for (size_t i = 0; i < count; ++i) {
+            double expected = reference_silu(input[i]);
+            double error = fabs(expected - output[i]);
+            if (!(error <= 1e-6 + 3e-7 * fabs(expected))) return 1;
+            worst = fmax(worst, error);
+        }
+        for (size_t i = count; i < 137; ++i) if (!isnan(output[i])) return 1;
+        silu_f32(input, input, count);
+        for (size_t i = 0; i < count; ++i) if (input[i] != output[i]) return 1;
     }
-
-    taylor_SILU(input, H, W, C, actual);
-    CHECK(actual != NULL, "fast_SILU returned NULL");
-    
-    for (int i = 0; i < count; ++i) {
-        const float x = input[i];
-        const float expected = x / (1.0f + expf(-x));
-        
-        CHECK(close_enough(actual[i], expected, 0.025f, 0.02f),
-              "SiLU differs from scalar reference");
+    float special[] = {-INFINITY, INFINITY, NAN, -0.0f};
+    silu_f32(special, special, 4);
+    if (!isnan(special[0]) || special[1] != INFINITY ||
+        !isnan(special[2]) || !signbit(special[3])) return 1;
+    float edges[] = {-80.0f, 80.0f, -79.99f, 79.99f, -24.0f, 24.0f, -0.0f, 0.0f,
+                     -80.01f, 80.01f, -INFINITY, INFINITY, NAN, -100.0f, 100.0f, 0.5f};
+    silu_f32(edges, output, sizeof(edges) / sizeof(edges[0]));
+    for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); ++i) {
+        double expected = reference_silu(edges[i]);
+        if (isnan(expected)) {
+            if (!isnan(output[i])) return 1;
+        } else if (isinf(expected)) {
+            if (output[i] != expected) return 1;
+        } else {
+            double error = fabs(expected - output[i]);
+            if (!(error <= 1e-6 + 3e-7 * fabs(expected))) return 1;
+            worst = fmax(worst, error);
+        }
     }
-    printf("SiLU done \n");
-    _mm_free(actual);
-    _mm_free(input);
+    printf("SiLU max_abs=%.3g across lengths 0 through 137\n", worst);
     return 0;
 }
 
-static int test_conv_1x1(void)
+static int check_prepared(int with_bias, conv_activation activation)
 {
-    /* Width is divisible by 4; output channels match the 4x24 kernel. */
-    const int H = 1, W = 4, IC = 32, OC = 32;
-    const int pixels = H * W;
-    float *input = (float *)_mm_malloc(
-        (size_t)pixels * IC * sizeof(float), 32);
-    float *kernel = (float *)_mm_malloc(
-        (size_t)IC * OC * sizeof(float), 32);
-
-    CHECK(input != NULL && kernel != NULL, "allocate 1x1 convolution inputs");
-
-    for (int i = 0; i < pixels * IC; ++i) input[i] = test_value(i);
-    for (int i = 0; i < IC * OC; ++i) kernel[i] = test_value(i + 3);
-
-
-    float *packed_kernel = kernel_pack(kernel, IC, OC);      
-    float *actual = conv_1x1(input, H, W, IC, kernel, OC);
-    CHECK(actual != NULL, "conv_1x1 returned NULL");
-    _mm_free(packed_kernel);
-
-
-    for (int p = 0; p < pixels; ++p) {
-        for (int oc = 0; oc < OC; ++oc) {
-            float expected = 0.0f;
-            for (int ic = 0; ic < IC; ++ic) {
-                expected += input[p * IC + ic] * kernel[ic * OC + oc];
-            }
-            //printf("%f %f\n", actual[p*OC+oc], expected);            
-
-            CHECK(close_enough(actual[p * OC + oc], expected, 0.002f, 0.002f),
-                  "1x1 convolution differs from scalar reference");
-        }
+    const conv2d_spec spec = {3, 32, 3, 2};
+    const int h = 20, w = 16, channels = spec.output_channels;
+    float weights[32 * 3 * 9], bias[32], mean[32], variance[32], gamma[32], beta[32];
+    const conv_batchnorm bn = {mean, variance, gamma, beta, 1e-5f, 32};
+    for (size_t i = 0; i < sizeof(weights) / sizeof(*weights); ++i)
+        weights[i] = ((int)(i % 21) - 10) / 40.0f;
+    for (int c = 0; c < channels; ++c) {
+        bias[c] = (c - 15) * 0.03125f;
+        mean[c] = (c - 15) * 0.00390625f;
+        variance[c] = (c + 1) * 0.0625f;
+        gamma[c] = (c - 15) * 0.125f;
+        beta[c] = (c - 15) * 0.0078125f;
     }
-    printf("Conv 1x1 done \n");
-
+    const float *bias_ptr = with_bias ? bias : NULL;
+    conv_layer unfolded = {0}, folded = {0};
+    conv2d_extent shape;
+    if (conv2d_output_shape(spec, h, w, &shape) ||
+        conv_layer_prepare(&unfolded, spec, CONV_IDENTITY, weights, 32 * 3 * 9,
+                           bias_ptr, with_bias ? 32 : 0, NULL) ||
+        conv_layer_prepare(&folded, spec, activation, weights, 32 * 3 * 9,
+                           bias_ptr, with_bias ? 32 : 0, &bn)) exit(2);
+    float *input = _mm_malloc(shape.input_count * sizeof(float), 64);
+    float *expected = _mm_malloc(shape.output_count * sizeof(float), 64);
+    float *actual = _mm_malloc(shape.output_count * sizeof(float), 64);
+    float *scale = _mm_malloc(32 * sizeof(float), 64);
+    float *offset = _mm_malloc(32 * sizeof(float), 64);
+    if (!input || !expected || !actual || !scale || !offset) exit(2);
+    for (size_t i = 0; i < shape.input_count; ++i)
+        input[i] = i % 16 < 3 ? ((int)(i % 51) - 25) * 0.03125f : 0.0f;
+    for (size_t i = 0; i < shape.output_count; ++i) actual[i] = expected[i] = NAN;
+    if (conv_layer_forward(&unfolded, h, w, input, shape.input_count, expected, shape.output_count) ||
+        conv_layer_forward(&folded, h, w, input, shape.input_count, actual, shape.output_count) ||
+        fast_batchnorm_prepare(scale, offset, channels, mean, variance, gamma, beta, bn.epsilon) ||
+        fast_batchnorm_apply(expected, expected, 1, shape.height, shape.width, channels, scale, offset))
+        exit(2);
+    double worst = 0.0;
+    size_t violations = 0;
+    for (size_t i = 0; i < shape.output_count; ++i) {
+        double want = activation == CONV_SILU ? reference_silu(expected[i]) : expected[i];
+        double error = fabs(actual[i] - want);
+        worst = fmax(worst, error);
+        violations += !(error <= 2e-5 + 2e-5 * fabs(want));
+    }
+    printf("Folded Conv bias=%d activation=%d max_abs=%.3g violations=%zu\n",
+           with_bias, activation, worst, violations);
+    conv_layer_destroy(&folded);
+    conv_layer_destroy(&folded);
+    conv_layer_destroy(&unfolded);
+    _mm_free(offset);
+    _mm_free(scale);
     _mm_free(actual);
-    _mm_free(kernel);
+    _mm_free(expected);
     _mm_free(input);
-    return 0;
-}
-
-
-static int test_conv_3x3(void)
-{
-    const int H = 20, W = 20, IC = 256, OC = 256, stride = 1;
-    const int output_h = (H - 1) / stride + 1;
-    const int output_w = (W - 1) / stride + 1;
-    const int pixels = H * W;
-    const int resized_IC = (IC +15)/16*16;
-    const int kernel_count = 3 * 3 * IC * OC;
-    const int resized_kernel_count = 3 * 3 * resized_IC * OC;
-
-    float *input = (float *)_mm_malloc(
-        (size_t)pixels * IC * sizeof(float), 64);
-    float *kernel = (float *)_mm_malloc(
-        (size_t)kernel_count * sizeof(float), 64);
-    float *kernel_resized = (float *)_mm_malloc(
-        (size_t)resized_kernel_count * sizeof(float), 64);
-    memset(kernel_resized, 0, resized_kernel_count * sizeof(float));
-        
-    float *w_input = input;
-    CHECK(input != NULL && kernel != NULL, "allocate 3x3 convolution inputs");
-
-    for (int i = 0; i < pixels * IC; ++i) input[i] = test_value(i + 5);
-    for (int i = 0; i < kernel_count; ++i) kernel[i] = test_value(i + 9);
-    
-    if (IC != resized_IC){
-        w_input = padinput_16x(input, H, W, IC);
-    } 
-
-    
-    for (int kw = 0; kw < 3; ++kw) {
-    for (int kh = 0; kh < 3; ++kh) {
-        int k_spatial = kw * 3 + kh; 
-        for (int ic = 0; ic < IC; ++ic) {
-            for (int oc = 0; oc < OC; ++oc) {
-                // Index mapping for original kernel
-                int orig_idx = ((k_spatial * IC) + ic) * OC + oc;
-                
-                // Index mapping for resized/padded kernel
-                int resized_idx = ((k_spatial * resized_IC) + ic) * OC + oc;
-                
-                kernel_resized[resized_idx] = kernel[orig_idx];
-            }
-        }
-    }
-    }
-    
-    float *packed_kernel = kernel_pack(kernel_resized, resized_IC * 9, OC);    
-
-    float *actual = conv_3x3(w_input, H, W, resized_IC, packed_kernel, OC, stride);
-    CHECK(actual != NULL, "conv_3x3 returned NULL");
-    _mm_free(packed_kernel);
-
-    if (IC % 8 != 0){
-        _mm_free(w_input);
-    }
-    
-
-    for (int oh = 0; oh < output_h; ++oh) {
-        for (int ow = 0; ow < output_w; ++ow) {
-            for (int oc = 0; oc < OC; ++oc) {
-                float expected = 0.0f;
-                for (int kw = 0; kw < 3; ++kw) {
-                    for (int kh = 0; kh < 3; ++kh) {
-                        const int ih = oh * stride + kh - 1;
-                        const int iw = ow * stride + kw - 1;
-
-                        if (ih < 0 || ih >= H || iw < 0 || iw >= W) continue;
-
-                        for (int ic = 0; ic < IC; ++ic) {
-                            const int input_index = (ih * W + iw) * IC + ic;
-                            const int kernel_index =
-                                ((kw * 3 + kh) * IC + ic) * OC + oc;
-                            expected += input[input_index] * kernel[kernel_index];
-                        }
-                    }
-                }
-
-                const int output_index = (oh * output_w + ow) * OC + oc;
-                CHECK(close_enough(actual[output_index], expected, 0.003f, 0.003f),
-                      "3x3 convolution differs from scalar reference");
-            }
-        }
-    }
-
-    _mm_free(actual);
-    _mm_free(kernel);
-    _mm_free(kernel_resized);
-    _mm_free(input);
-    
-    printf("Conv 3x3 done \n");
-
-    return 0;
+    return violations != 0;
 }
 
 int main(void)
 {
-    CHECK(test_silu() == 0, "SiLU test");
-    CHECK(test_conv_1x1() == 0, "1x1 convolution test");
-    CHECK(test_conv_3x3() == 0, "3x3 convolution test");
-
-    puts("All enabled correctness tests passed.");
-    return 0;
+    return check_silu() | check_prepared(0, CONV_IDENTITY) | check_prepared(1, CONV_SILU);
 }

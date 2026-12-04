@@ -1,48 +1,86 @@
-/* Whole-path comparison: prepared dense input, chunk-copy + dense consumer,
- * and the existing zero-copy strided consumer. Allocation/setup is untimed
- * except the convolution's own existing per-call allocation. */
-#define _GNU_SOURCE
+/* Compare a prepared dense input, an NHWC chunk followed by CHW16 packing,
+ * and a zero-copy CHW16 block view. All output buffers are caller-owned. */
+#define _POSIX_C_SOURCE 200809L
 #include "chunk_nhwc.h"
-#include "conv2D.h"
+#include "conv2D_newest.h"
+
 #include <immintrin.h>
-#include <sched.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-static volatile float sink;
-static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC_RAW,&t);return (uint64_t)t.tv_sec*1000000000ull+t.tv_nsec;}
-static float*allocate(size_t n){float*p=NULL;if(posix_memalign((void**)&p,64,n*4))abort();return p;}
-__attribute__((noinline))
-static float*conv_call(int mode,float*dense,float*parent,float*packed,size_t H,size_t C){
-    if(mode==2)return conv_3x3_strided(parent,(int)H,(int)H,(int)C,packed,(int)C,1,(int)(2*C),(int)C);
-    if(mode==1)chunk2_nhwc_f32(NULL,dense,parent,H*H,C);
-    return conv_3x3(dense,(int)H,(int)H,(int)C,packed,(int)C,1);
+
+static double seconds(void)
+{
+    struct timespec value;
+    if (!timespec_get(&value, TIME_UTC)) abort();
+    return (double)value.tv_sec + value.tv_nsec * 1e-9;
 }
-int main(int argc,char**argv){
-    int run=argc==2?atoi(argv[1]):1;cpu_set_t set;CPU_ZERO(&set);CPU_SET(2,&set);if(sched_setaffinity(0,sizeof(set),&set))abort();
-    const size_t images[]={640,1024,2048};const char*names[]={"dense_prepared","copy_plus_dense","strided_view"};
-    puts("consumer,image,level,H,C,path,run,round,loops,ns,cpu,validation");
-    for(size_t k=0;k<12;k++){
-        size_t v=run%2==0?11-k:k,image=images[v/4],level=v%4+2,H=image>>level,C=(size_t)16<<(level-2),P=H*H,n=P*C;
-        float*parent=allocate(2*n),*dense=allocate(n);
-        for(size_t i=0;i<2*n;i++)parent[i]=(float)((int)(i%113)-56)*0.00001f;
-        chunk2_nhwc_f32(NULL,dense,parent,P,C);
-        float *weights=allocate(9*C*C);for(size_t i=0;i<9*C*C;i++)weights[i]=(float)((int)(i%103)-51)*0.003f;
-        float*packed=kernel_pack(weights,(int)(9*C),(int)C);if(!packed)abort();
-        float*baseline=conv_call(0,dense,parent,packed,H,C);if(!baseline)abort();
-        for(int mode=1;mode<3;mode++){
-            float*out=conv_call(mode,dense,parent,packed,H,C);if(!out||memcmp(out,baseline,n*4)){fprintf(stderr,"FAIL conv\n");return 1;}_mm_free(out);
+
+static float *allocate(size_t count)
+{
+    float *p = _mm_malloc(count * sizeof(float), 64);
+    if (!p) abort();
+    return p;
+}
+
+static void pack_nhwc_half(const float *source, float *packed, int side, int channels,
+                           int pitch)
+{
+    for (int c = 0; c < channels; c += 16)
+        for (size_t pixel = 0; pixel < (size_t)side * side; ++pixel)
+            memcpy(packed + (size_t)c * side * side + pixel * 16,
+                    source + pixel * pitch + c, 16 * sizeof(float));
+}
+
+int main(void)
+{
+    const int images[] = {640, 1024, 2048};
+    const char *names[] = {"dense_prepared", "nhwc_chunk_and_pack", "block_view"};
+    puts("image,level,H,C,path,round,ms");
+    for (size_t image = 0; image < sizeof(images) / sizeof(images[0]); ++image)
+        for (int level = 2; level <= 5; ++level) {
+            int side = images[image] >> level, channels = 32 << (level - 2);
+            conv2d_spec spec = {channels, channels, 3, 1};
+            size_t spatial = (size_t)side * side, count = spatial * channels;
+            size_t weights_count = conv2d_packed_count(spec);
+            float *parent = allocate(2 * count), *nhwc = allocate(2 * count);
+            float *chunk = allocate(count), *dense = allocate(count);
+            float *expected = allocate(count), *out = allocate(count);
+            float *weights = allocate(weights_count), *packed = allocate(weights_count);
+            for (size_t i = 0; i < 2 * count; ++i) nhwc[i] = ((int)(i % 113) - 56) * 0.001f;
+            for (size_t i = 0; i < weights_count; ++i) weights[i] = ((int)(i % 103) - 51) * 0.003f;
+            pack_nhwc_half(nhwc, parent, side, channels, 2 * channels);
+            pack_nhwc_half(nhwc + channels, parent + count, side, channels, 2 * channels);
+            memcpy(dense, parent + count, count * sizeof(float));
+            if (conv2d_pack_oihw(spec, weights, weights_count, packed, weights_count) ||
+                conv2d_forward(spec, side, side, dense, count, packed, weights_count, expected, count))
+                abort();
+            for (int round = -1; round < 7; ++round)
+                for (int path = 0; path < 3; ++path) {
+                    int mode = (round + 1 + path) % 3;
+                    double start = seconds();
+                    const float *src = mode == 2 ? parent + count : dense;
+                    if (mode == 1) {
+                        chunk2_nhwc_f32(NULL, chunk, nhwc, spatial, channels);
+                        pack_nhwc_half(chunk, dense, side, channels, channels);
+                    }
+                    if (conv2d_forward(spec, side, side, src, count, packed, weights_count, out, count))
+                        abort();
+                    double elapsed = (seconds() - start) * 1000.0;
+                    if (memcmp(expected, out, count * sizeof(float))) abort();
+                    if (round >= 0)
+                        printf("%d,%d,%d,%d,%s,%d,%.4f\n",
+                               images[image], level, side, channels, names[mode], round, elapsed);
+                }
+            _mm_free(packed);
+            _mm_free(weights);
+            _mm_free(out);
+            _mm_free(expected);
+            _mm_free(dense);
+            _mm_free(chunk);
+            _mm_free(nhwc);
+            _mm_free(parent);
         }
-        _mm_free(baseline);
-        for(int round=0;round<9;round++)for(int j=0;j<3;j++){
-            int mode=(round+j+run)%3;_mm_mfence();uint64_t t=now();float*out=conv_call(mode,dense,parent,packed,H,C);_mm_mfence();double ns=(double)(now()-t);
-            if(!out)abort();sink=out[n/2];_mm_free(out);
-            printf("conv3x3,%zu,P%zu,%zu,%zu,%s,%d,%d,1,%.3f,2,PASS\n",image,level,H,C,names[mode],run,round,ns);
-        }
-        fflush(stdout);fprintf(stderr,"PASS consumers image=%zu P%zu C=%zu\n",image,level,C);
-        _mm_free(packed);free(weights);free(parent);free(dense);
-    }
-    return sink==12345.0f;
+    return 0;
 }

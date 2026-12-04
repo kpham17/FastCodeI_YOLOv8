@@ -1,6 +1,9 @@
 # FastCodeI_YOLOv8
 YOLOv8 implementation
 
+See the [YOLOv8s P0 kernel guide](docs/YOLOV8S_P0.md) for the prepared
+convolution API, checkpoint export, correctness checks, and benchmarks.
+
 ## Batchnorm and maxpooling skeletons
 
 The C APIs use CHW16 tensors stored as `[N][ceil(C / 16)][H][W][16]`.

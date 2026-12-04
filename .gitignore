@@ -77,6 +77,7 @@ benchmark_conv_strided.x
 
 # Memory-kernel build artifacts
 build/memory/
+build/p0/
 
 # Materialized NHWC chunk builds
 test_chunk_nhwc.x

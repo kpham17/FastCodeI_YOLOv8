@@ -158,6 +158,11 @@ static inline void batchnorm_8_nocopy(
     const __m512 scale,
     const __m512 bias)
 {
+#ifdef FASTCODE_AVX512_TEST_EMULATION_H
+    for (int p = 0; p < 8; ++p)
+        _mm512_storeu_ps(output + p * 16,
+            _mm512_fmadd_ps(_mm512_loadu_ps(input + p * 16), scale, bias));
+#else
     __asm__ volatile(
         ".intel_syntax noprefix\n\t"
         "vmovaps zmm0, %[scale]\n\t"
@@ -192,6 +197,7 @@ static inline void batchnorm_8_nocopy(
           [scale] "v"(scale), [bias] "v"(bias)
         : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5",
           "zmm6", "zmm7", "zmm8", "zmm9", "memory");
+#endif
 }
 
 int fast_batchnorm_apply_unrolled_nocopy(
@@ -262,11 +268,11 @@ int fast_batchnorm(
         return -1;
     }
     const int padded_c = ((C + 15) / 16) * 16;
-    float *scale = (float *)aligned_alloc(64, (size_t)padded_c * sizeof(float));
-    float *bias = (float *)aligned_alloc(64, (size_t)padded_c * sizeof(float));
+    float *scale = _mm_malloc((size_t)padded_c * sizeof(float), 64);
+    float *bias = _mm_malloc((size_t)padded_c * sizeof(float), 64);
     if (!scale || !bias) {
-        free(scale);
-        free(bias);
+        _mm_free(scale);
+        _mm_free(bias);
         return -1;
     }
     int status = fast_batchnorm_prepare(
@@ -275,8 +281,8 @@ int fast_batchnorm(
         status = fast_batchnorm_apply_unrolled(
             input, output, N, H, W, C, scale, bias);
     }
-    free(scale);
-    free(bias);
+    _mm_free(scale);
+    _mm_free(bias);
     return status;
 }
 
@@ -320,7 +326,7 @@ int fast_maxpool2d(
                                      oh % 5 == 2 && ow % 5 == 2 &&
                                      oh + 4 < H_out && ow + 4 < W_out &&
                                      oh >= 2 && ow >= 2 &&
-                                     oh + 4 <= H && ow + 4 <= W;
+                                     oh < H - 6 && ow < W - 6;
                     if (tile_valid) {
                         maxpool_tile_5x5_chw16_avx512(
                             input_block + ((size_t)(oh - 2) * W + ow - 2) * 16,
