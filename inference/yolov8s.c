@@ -23,6 +23,7 @@ typedef struct {
 
 struct y8_weights {
     int count;
+    y8_weight_info info;
     weights conv[MAX_CONVS];
 };
 
@@ -68,8 +69,17 @@ void y8_unload(y8_weights *w) {
     free(w);
 }
 
+static double ticks(void);
+
+int y8_weight_stats(const y8_weights *w,y8_weight_info *info) {
+    if (!w || !info) return -1;
+    *info=w->info;
+    return 0;
+}
+
 y8_weights *y8_load(const char *path) {
     if (!path) { errno=EINVAL; return NULL; }
+    double file_start=ticks();
     FILE *f=fopen(path,"rb");
     if (!f) return NULL;
     y8_weights *model=calloc(1,sizeof(*model));
@@ -78,17 +88,22 @@ y8_weights *y8_load(const char *path) {
     uint32_t count;
     int error=EINVAL;
     if (!model) { error=ENOMEM; goto fail; }
+    model->info.file_ms=ticks()-file_start;
+    file_start=ticks();
     if (!read_exact(f,magic,sizeof(magic)) || memcmp(magic,"Y8SFP32\1",8) ||
         !read_exact(f,&count,sizeof(count)) || !count || count>MAX_CONVS) goto fail;
+    model->info.file_ms+=ticks()-file_start;
     model->count=(int)count;
     for (int i=0; i<model->count; ++i) {
         uint32_t d[5];
         float eps;
+        file_start=ticks();
         if (!read_exact(f,d,sizeof(d)) || !read_exact(f,&eps,sizeof(eps)) ||
             (!d[0] || d[0]>1024 || (d[0]!=3 && d[0]%32)) ||
             (!d[1] || d[1]>1024 || d[1]%32) || (d[2]!=1 && d[2]!=3) ||
             (d[3]!=1 && (d[2]!=3 || d[3]!=2)) || d[4]>1 ||
             !(eps>0 && isfinite(eps))) goto fail;
+        model->info.file_ms+=ticks()-file_start;
         weights *w=&model->conv[i];
         w->ci=d[0]; w->co=d[1]; w->k=d[2]; w->stride=d[3];
         size_t rk=(size_t)w->ci*w->co*w->k*w->k;
@@ -103,20 +118,27 @@ y8_weights *y8_load(const char *path) {
             error=ENOMEM;
             goto fail;
         }
+        file_start=ticks();
         if (!read_exact(f,raw,rk*sizeof(float)) || !read_exact(f,bn,bc*sizeof(float))) goto fail;
+        model->info.file_ms+=ticks()-file_start;
         for (size_t k=0; k<rk; ++k) if (!isfinite(raw[k])) goto fail;
         for (size_t k=0; k<bc; ++k) if (!isfinite(bn[k])) goto fail;
         for (int k=0; k<w->co; ++k) if (!(bn[w->co+k]+eps>0)) goto fail;
+        double pack_start=ticks();
         chw32_pack_weights(raw,w->ci,w->co,w->k,w->packed);
         chw32_prepare_bn(bn,bn+w->co,bn+2*w->co,bn+3*w->co,
                         d[4]?bn+4*w->co:NULL,eps,w->co,w->scale,w->shift);
+        model->info.pack_ms+=ticks()-pack_start;
+        model->info.packed_bytes+=(pk+2*(size_t)w->co)*sizeof(float);
         for (int k=0; k<w->co; ++k)
             if (!isfinite(w->scale[k]) || !isfinite(w->shift[k])) goto fail;
         free(raw); raw=NULL;
         free(bn); bn=NULL;
     }
+    file_start=ticks();
     if (fgetc(f)!=EOF || ferror(f)) goto fail;
     fclose(f);
+    model->info.file_ms+=ticks()-file_start;
     return model;
 fail:
     free(raw);

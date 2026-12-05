@@ -12,6 +12,10 @@ enum y8_fusion {
 };
 typedef struct y8_weights y8_weights;
 typedef struct y8_context y8_context;
+typedef struct {
+    double file_ms, pack_ms;
+    size_t packed_bytes;
+} y8_weight_info;
 typedef int (*y8_trace)(int layer, const float *chw32, int side, int channels, void *data);
 typedef struct {
     size_t arena_bytes, peak_live_bytes, input_bytes, avoided_copy_bytes;
@@ -26,6 +30,7 @@ typedef struct {
  * context is destroyed. Failure returns NULL and sets errno. */
 y8_weights *y8_load(const char *path);
 void y8_unload(y8_weights *weights);
+int y8_weight_stats(const y8_weights *weights, y8_weight_info *info);
 y8_context *y8_create(const y8_weights *weights, int side, unsigned flags);
 void y8_destroy(y8_context *ctx);
 int y8_info(const y8_context *ctx, y8_buffer_info *info);

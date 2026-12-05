@@ -117,3 +117,77 @@ To repeat the memory-safety test:
     make yolov8s-sanitize
     OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES=cores taskset -c 0,2,4,6,8,10,12,14 \
         build/yolov8s/test_sanitize.x /scratch/yolov8s.weights 2048 8 15
+
+## Results
+
+One process per configuration on socket 0, CPUs 0, 2, 4, 6, 8, 10, 12, and 14. Each mode ran three warmups and seven timed calls for each configuration. The table reports median milliseconds and speedups. The CSVs include individual samples, variability, throughput, setup costs, per-layer timings, and speedup against each reference.
+
+| Input | Cores | CHW32 baseline | CHW32 optimized | PyTorch | Opt. images/s | Opt. speedup | Opt. efficiency | vs. PyTorch |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 640 | 1 | 439.64 | 429.06 | 461.91 | 2.33 | 1.00× | 100.0% | 1.08× |
+| 640 | 2 | 217.77 | 219.28 | 237.42 | 4.56 | 1.96× | 97.8% | 1.08× |
+| 640 | 4 | 138.85 | 135.81 | 154.36 | 7.36 | 3.16× | 79.0% | 1.14× |
+| 640 | 8 | 84.64 | 82.42 | 98.91 | 12.13 | 5.21× | 65.1% | 1.20× |
+| 1024 | 1 | 1131.82 | 1130.11 | 1167.84 | 0.88 | 1.00× | 100.0% | 1.03× |
+| 1024 | 2 | 601.33 | 579.98 | 607.89 | 1.72 | 1.95× | 97.4% | 1.05× |
+| 1024 | 4 | 359.34 | 348.68 | 382.56 | 2.87 | 3.24× | 81.0% | 1.10× |
+| 1024 | 8 | 209.55 | 201.73 | 221.11 | 4.96 | 5.60× | 70.0% | 1.10× |
+| 2048 | 1 | 4494.54 | 4429.68 | 4479.00 | 0.23 | 1.00× | 100.0% | 1.01× |
+| 2048 | 2 | 4404.62 | 4400.63 | 4059.92 | 0.23 | 1.01× | 50.3% | 0.92× |
+| 2048 | 4 | 2468.89 | 2460.97 | 2309.75 | 0.41 | 1.80× | 45.0% | 0.94× |
+| 2048 | 8 | 842.81 | 803.70 | 862.78 | 1.24 | 5.51× | 68.9% | 1.07× |
+
+- The final sweep passed 600 full-tensor checks. Maximum absolute error was 0.00324535, worst normalized RMSE was 0.000187, and minimum cosine similarity was 0.999999984.
+- The optimized graph's arena is 200.0 MiB at 2048 versus 224.0 MiB for the baseline. The packed RGB buffer is 512.0 MiB. For a caller supplying a fresh HWC frame, allow the additional RGB pack time reported separately in the latency CSV.
+- Individual fusions were tested at 640 on one and eight cores and at 2048 on eight cores. At 2048 all four improved the paired median. The combined mode reduced 843.52 ms to 765.98 ms and eliminates 914,358,272 bytes of estimated logical copy traffic. At 640, some individual changes were flat or slower. The combined mode improved both tested cases.
+- At 2048 on eight cores, fused convolution accounts for 97.4% of measured kernel time and residual addition for 0.84%. This bounds the standalone payoff from a residual epilogue fusion. The empty-team control measured 11.6 microseconds per call. Even charging that to all 58 graph calls gives about 0.7 ms. The largest remaining opportunity is the convolution work, so this change preserves the existing microkernels and their OpenMP partitioning.
+- These are shared-host CPU measurements. The convolution throughput in the CSV counts valid logical MACs, excluding padded work and activation arithmetic. It is useful throughput against the earlier microbenchmarks' reference ceilings. The pipeline's mixed operations, cache transfers, AVX-512 frequency, and nonuniform task sizes prevent the measured scale from matching a uniform register-only workload.
+
+[Latency, setup and scaling CSV](yolov8s_latency.csv) · [Latency samples](yolov8s_samples.csv) · [Per-layer and kernel profiling](yolov8s_profile.csv) · [Full-tensor errors](yolov8s_accuracy.csv) · [Fusion ablations](yolov8s_ablations.csv)
+
+
+## Independent checks and startup timing
+
+The fused PyTorch timing path passed 264 additional full-layer comparisons,
+with maximum absolute error 0.00324428. Its OpenMP runtime showed exactly the
+same single-CPU worker bindings as CHW32 at each thread count. The setup
+verify command above reproduces that probe.
+
+The 640 and 2048 graphs passed AddressSanitizer and UBSan at eight threads.
+A separate 64-pixel full-graph run at eight threads passed ThreadSanitizer
+with LLVM Archer's OpenMP annotations. The 640 inference CLI produced
+the three feature files with the documented CHW32 shapes.
+
+In a five-trial native startup check, the median total weight-load time was
+35.64 ms, including 9.61 ms of file access and 19.30 ms of packing plus
+BatchNorm preparation. The compiled model owns 34.44 MiB of packed weights
+and affine coefficients. Run tools/yolov8s_prepare_stats.py to repeat this
+breakdown. The latency CSV gives arena creation and RGB packing costs per
+configuration.
+
+The primary sweep used the inference implementation at c2c40ec. Subsequent
+review added standalone fused-reference verification, finite-parameter checks,
+and startup instrumentation. It left the timed graph and CHW32 kernels intact.
+
+[Fused PyTorch and worker checks](yolov8s_fused_reference.csv) · [Native startup trials](yolov8s_startup.csv)
+
+## Shared-node scaling check
+
+The primary 2048 two-core result was slow for all three modes. Its CHW32
+baseline ranged from 2.83 to 4.46 seconds even with both workers bound.
+The primary four-core measurements also showed a reduced scaling gain.
+A separate 2048 run on socket 1, CPUs 1 and 3, used two warmups and five
+samples per mode. The medians were 2657.7 ms for separate CHW32, 2512.4 ms
+for optimized CHW32, and 2535.9 ms for PyTorch. This establishes substantial
+run-to-run sensitivity on the shared host. The primary values remain in
+the main comparison table.
+
+At 2048 and eight cores the optimized configuration achieved 257.2 useful
+convolution GFLOP/s. The prior register-only control on ece020 measured
+351.9 GFLOP/s at eight cores, so the whole-pipeline rate was about 73% of
+that reference. The useful numerator excludes activation operations and
+padded work. The input conversion into a 32-channel RGB block takes
+additional time for every fresh image. The 2048 eight-core sample's
+separately measured RGB packing time was 147.4 ms.
+
+[Second-socket timings](yolov8s_2048_2_socket1.csv) · [Second-socket samples](yolov8s_2048_2_socket1_samples.csv) · [Earlier machine controls](chw32_performance.md)
