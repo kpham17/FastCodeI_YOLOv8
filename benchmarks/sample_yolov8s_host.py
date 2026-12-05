@@ -9,7 +9,7 @@ def counters():
             if line.startswith("cpu") and line[3:4].isdigit()}
 old=counters()
 with open(sys.argv[1],"w",buffering=1) as f:
-    w=csv.writer(f); w.writerow(("timestamp","cpu","busy_pct","freq_khz"))
+    w=csv.writer(f,lineterminator="\n"); w.writerow(("timestamp","cpu","busy_pct","freq_khz"))
     while True:
         time.sleep(2)
         new=counters()

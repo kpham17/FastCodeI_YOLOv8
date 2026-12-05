@@ -220,10 +220,12 @@ def main():
             convs=list(conv_modules(reference))
             if len(convs)!=45:
                 raise RuntimeError("unexpected convolution count")
-            for name,lib,ctx in profiles:
-                times=(ct.c_double*64).in_dll(lib,"p3_conv_ms")
-                state=Profile()
-                for trial in range(args.profile_repeats):
+            for trial in range(args.profile_repeats):
+                # Interleave separately instrumented libraries like the latency trials.
+                turn=trial%len(profiles)
+                for name,lib,ctx in profiles[turn:]+profiles[:turn]:
+                    times=(ct.c_double*64).in_dll(lib,"p3_conv_ms")
+                    state=Profile()
                     invoke(lib,ctx,ptr(packed),args.threads,profile=ct.byref(state))
                     for i,m in enumerate(convs):
                         path=names[id(m)]

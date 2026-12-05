@@ -1,0 +1,15 @@
+socket,threads,count,unit,event,event_runtime_ns,percent_running,derived_rate,derived_unit
+1,2,119697457131,,cycles:u,73968911315,100.00,1.618,GHz
+1,2,148123249008,,ref-cycles:u,73968911315,100.00,2.003,G/sec
+1,2,195232146335,,instructions:u,73968911315,100.00,1.63,insn per cycle
+1,2,73962.67,msec,task-clock:u,73962666625,100.00,1.883,CPUs utilized
+1,2,0,,context-switches:u,73962666625,100.00,0.000,/sec
+1,2,0,,cpu-migrations:u,73962666625,100.00,0.000,/sec
+1,2,1427352534,,cache-misses:u,73968911315,100.00,,
+1,4,121967395173,,cycles:u,84402850853,100.00,1.445,GHz
+1,4,170024462412,,ref-cycles:u,84402850853,100.00,2.015,G/sec
+1,4,195267511209,,instructions:u,84402850853,100.00,1.60,insn per cycle
+1,4,84381.90,msec,task-clock:u,84381904070,100.00,3.356,CPUs utilized
+1,4,0,,context-switches:u,84381904070,100.00,0.000,/sec
+1,4,0,,cpu-migrations:u,84381904070,100.00,0.000,/sec
+1,4,1352151747,,cache-misses:u,84402850853,100.00,,

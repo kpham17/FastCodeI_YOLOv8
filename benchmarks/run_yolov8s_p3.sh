@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 mkdir "$out"
 py=$(printenv Y8_PYTHON || echo python3.11)
 socket=$(printenv Y8_SOCKET || echo 0)
+sizes=$(printenv Y8_P3_SIZES || echo '640 1024 2048')
+teams=$(printenv Y8_P3_THREADS || echo '1 2 4 8')
 export OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=false OMP_WAIT_POLICY=PASSIVE OPENBLAS_NUM_THREADS=1
 export PYTHONDONTWRITEBYTECODE=1
 mapfile -t cpus < <("$py" - "$socket" <<'PY'
@@ -56,8 +58,8 @@ for t in 1 2 4 8; do
     mask=$(IFS=,; echo "${cpus[*]:0:t}")
     taskset -c "$mask" "$out/reference/ceiling.x" "$t" > "$out/ceiling-$t.csv"
 done
-for size in 640 1024 2048; do
-    for t in 1 2 4 8; do
+for size in $sizes; do
+    for t in $teams; do
         mask=$(IFS=,; echo "${cpus[*]:0:t}")
         taskset -c "$mask" "$py" benchmarks/run_yolov8s_p3.py "$out/$size-$t" \
             --checkpoint "$checkpoint" --weights "$weights" --image "$image" \

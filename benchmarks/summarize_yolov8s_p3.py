@@ -42,12 +42,15 @@ def main():
     ap.add_argument("--ablations",type=Path)
     ap.add_argument("--first-baseline",type=Path)
     ap.add_argument("--baseline-profile",type=Path)
+    ap.add_argument("--reprofile",action="append",default=[],help="SIZE-THREADS=PROFILE_RUN")
     args=ap.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     controls=[r for t in THREADS for r in read(args.run/f"ceiling-{t}.csv")]
     fma={int(r["threads"]):float(r["rate_giga"]) for r in controls if r["control"]=="fma"}
+    reruns={case:Path(path) for case,path in (spec.split("=",1) for spec in args.reprofile)}
     group=defaultdict(list)
     raw=[]
+    extra=[]
     teams=[]
     for size in SIZES:
         for t in THREADS:
@@ -56,6 +59,13 @@ def main():
             data=read(path/"teams.csv")
             teams.extend(dict(size=size,threads=t,**r) for r in data)
             raw.extend(observed)
+            if path.name in reruns:
+                kinds={"layer","kernel","convolution"}
+                replacement=read(reruns[path.name]/"samples.csv")
+                if any(int(r["size"])!=size or int(r["threads"])!=t or r["kind"] not in kinds for r in replacement):
+                    raise ValueError(f"unmatched profile replacement for {path.name}")
+                observed=[r for r in observed if r["kind"] not in kinds]+replacement
+                extra.extend(replacement)
             for r in observed:
                 group[size,t,r["mode"],r["kind"],r["op"]].append(r)
             for mode,kind in (("baseline","inference"),("p3","inference"),("pytorch","inference"),
@@ -108,6 +118,7 @@ def main():
     write(args.out/"results.csv",summary)
     write(args.out/"profiles.csv",profile)
     write(args.out/"raw_samples.csv",raw)
+    write(args.out/"repeat_profile.csv",extra)
     write(args.out/"controls.csv",controls)
     write(args.out/"teams.csv",teams)
     for directory,filename,pattern in (
