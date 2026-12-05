@@ -150,16 +150,15 @@ void __wrap_silu_f32(const float *input, float *output, size_t n)
     record(run.silu);
 }
 
-int __real_fast_maxpool2d(const float *, float *, int, int, int, int, int, int, int, int, int, int);
-int __wrap_fast_maxpool2d(const float *input, float *out, int n, int h, int w, int c,
-                          int kh, int kw, int sh, int sw, int ph, int pw)
+int __real_yolov8s_sppf_pool(const float *, float *, int, int);
+int __wrap_yolov8s_sppf_pool(const float *input, float *out, int side, int channels)
 {
     if (!run.events)
-        return __real_fast_maxpool2d(input, out, n, h, w, c, kh, kw, sh, sw, ph, pw);
+        return __real_yolov8s_sppf_pool(input, out, side, channels);
     const stamp start = sample(0);
-    const int rc = __real_fast_maxpool2d(input, out, n, h, w, c, kh, kw, sh, sw, ph, pw);
+    const int rc = __real_yolov8s_sppf_pool(input, out, side, channels);
     event result = elapsed(POOL, start, sample(0));
-    result.bytes = 2 * (uint64_t)n * h * w * c * sizeof(float);
+    result.bytes = 2 * (uint64_t)side * side * channels * sizeof(float);
     record(result);
     return rc;
 }

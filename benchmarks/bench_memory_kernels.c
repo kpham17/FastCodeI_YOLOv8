@@ -110,7 +110,7 @@ static void free_fixture(fixture *f) {
 static void print_metric(double x) {if(x<0) fputs("NA",stdout);else printf("%.6f",x);}
 static void emit(fixture *f,int round,size_t calls,sample s) {
     const char *kernel=f->kernel==0?"concat":f->kernel==1?"upconcat":"add";
-    printf("%d,%d,%s,%s,%d,%zu,%zu,%.6f,",run_id,round,kernel,f->name,sched_getcpu(),calls,f->footprint,s.ns);
+    printf("%d,%d,%s,%s,%d,%zu,%zu,%zu,%.6f,",run_id,round,kernel,f->name,sched_getcpu(),calls,f->footprint,f->input_bytes+f->dn*4,s.ns);
     print_metric(s.cycles);putchar(',');
     print_metric(s.cycles>0?(f->dn/16.0)/s.cycles:-1);putchar(',');
     print_metric(s.instructions);
@@ -149,7 +149,7 @@ int main(int argc,char **argv) {
         fprintf(stderr,"Usage: %s warm RUN_ID\n",argv[0]);return 2;
     }
     run_id=atoi(argv[2]);counter=memory_counter_open();
-    puts("run,round,kernel,case,cpu,calls,tensor_footprint_B,ns_per_call,core_cycles_per_call,output_64B_per_core_cycle,instructions_per_call,a_mod4096,b_mod4096,out_mod4096,correctness");
+    puts("run,round,kernel,case,cpu,calls,tensor_footprint_B,logical_traffic_B,ns_per_call,core_cycles_per_call,output_64B_per_core_cycle,instructions_per_call,a_mod4096,b_mod4096,out_mod4096,correctness");
     for(size_t im=0;im<3;++im) {
         size_t image=(size_t[]){640,1024,2048}[im];
         for(size_t i=0;i<UC_SITE_COUNT;++i) {
@@ -161,11 +161,11 @@ int main(int argc,char **argv) {
             snprintf(f.name,sizeof(f.name),"image%zu_%c",image,'A'+stage);run_case(&f);
         }
         for(size_t level=2;level<=5;++level) for(int view=0;view<2;++view) for(int inplace=0;inplace<2;++inplace) {
-            fixture f={.kernel=2,.n=1,.h=image>>level,.w=image>>level,.c=(size_t)16<<(level-2),.view=view,.inplace=inplace};
+            fixture f={.kernel=2,.n=1,.h=image>>level,.w=image>>level,.c=(size_t)FASTCODE_ACTIVATION_BLOCK<<(level-2),.view=view,.inplace=inplace};
             snprintf(f.name,sizeof(f.name),"image%zu_P%zu_%s_%s",image,level,view?"view":"dense",inplace?"in":"out");run_case(&f);
         }
     }
-    fixture tiny={.kernel=0,.n=1,.h=8,.w=8,.k=2,.channels={16,16}};strcpy(tiny.name,"L1_tiny");run_case(&tiny);
+    fixture tiny={.kernel=0,.n=1,.h=8,.w=8,.k=2,.channels={FASTCODE_ACTIVATION_BLOCK,FASTCODE_ACTIVATION_BLOCK}};strcpy(tiny.name,"L1_tiny");run_case(&tiny);
     for(int stage=0;stage<2;++stage) {
         fixture f={.kernel=1,.stage=stage,.n=1,.h=stage?2:1,.w=stage?3:2,.c=stage?128:256,.cs=stage?64:128};
         snprintf(f.name,sizeof(f.name),"small_%c",'A'+stage);run_case(&f);
@@ -173,14 +173,14 @@ int main(int argc,char **argv) {
         f.h=3;f.w=7;snprintf(f.name,sizeof(f.name),"rectangle_%c",'A'+stage);run_case(&f);
     }
     for(int view=0;view<2;++view) for(int inplace=0;inplace<2;++inplace) {
-        fixture f={.kernel=2,.n=1,.h=8,.w=8,.c=16,.view=view,.inplace=inplace};
+        fixture f={.kernel=2,.n=1,.h=8,.w=8,.c=FASTCODE_ACTIVATION_BLOCK,.view=view,.inplace=inplace};
         snprintf(f.name,sizeof(f.name),"L1_%s_%s",view?"view":"dense",inplace?"in":"out");run_case(&f);
     }
-    fixture min_concat={.kernel=0,.n=1,.h=1,.w=8,.k=2,.channels={16,16}};
-    strcpy(min_concat.name,"L1_concat_2KiB");run_case(&min_concat);
-    fixture min_add={.kernel=2,.n=1,.h=1,.w=8,.c=16};
-    strcpy(min_add.name,"L1_add_1536B");run_case(&min_add);
-    fixture min_up={.kernel=1,.n=1,.h=1,.w=1,.c=16,.cs=16};
-    strcpy(min_up.name,"L1_fused_832B");run_case(&min_up);
+    fixture min_concat={.kernel=0,.n=1,.h=1,.w=8,.k=2,.channels={FASTCODE_ACTIVATION_BLOCK,FASTCODE_ACTIVATION_BLOCK}};
+    strcpy(min_concat.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_concat_4KiB":"L1_concat_2KiB");run_case(&min_concat);
+    fixture min_add={.kernel=2,.n=1,.h=1,.w=8,.c=FASTCODE_ACTIVATION_BLOCK};
+    strcpy(min_add.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_add_3072B":"L1_add_1536B");run_case(&min_add);
+    fixture min_up={.kernel=1,.n=1,.h=1,.w=1,.c=FASTCODE_ACTIVATION_BLOCK,.cs=FASTCODE_ACTIVATION_BLOCK};
+    strcpy(min_up.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_fused_1664B":"L1_fused_832B");run_case(&min_up);
     fprintf(stderr,"observable checksum %u\n",sink);return 0;
 }

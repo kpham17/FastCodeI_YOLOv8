@@ -4,7 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* One image: dst=conv+shortcut in [C/16][H][W][16] order. H,W positive,
+/* One image: dst=conv+shortcut in [C/B][H][W][B] order. B=FASTCODE_ACTIVATION_BLOCK. H,W positive,
  * C positive/divisible by 16, all capacities in floats. dst==conv supported;
  * any other dst/conv overlap and all dst/shortcut overlap rejected. Shortcut
  * preserved. A block-aligned C2f half starts at cv1+C*H*W (not cv1+C).

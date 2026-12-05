@@ -9,8 +9,8 @@ typedef struct {
     size_t channels;
     size_t capacity; /* Readable float elements remaining from data. */
 } universal_concat_view;
-/* Positive N,H,W,K and channels divisible by 16. Inputs dense per entire
- * batch; output [N][sum(C)/16][H][W][16], preserving logical channel order.
+/* Positive N,H,W,K and channels divisible by B=FASTCODE_ACTIVATION_BLOCK. Inputs dense per entire
+ * batch; output [N][sum(C)/B][H][W][B], preserving logical channel order.
  * Inputs may overlap each other. Output must not overlap any input span or
  * the descriptor array. Valid float objects need no SIMD alignment.
  * All invalid calls return an error before writing output. No allocation.

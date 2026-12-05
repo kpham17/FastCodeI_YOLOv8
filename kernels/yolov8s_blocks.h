@@ -4,6 +4,8 @@
 #include "conv_layer.h"
 #include "yolov8s.h"
 
+int yolov8s_sppf_pool(const float *input, float *output, int side, int channels);
+
 size_t yolov8s_c2f_scratch_floats(int side, int hidden, int depth, yolov8s_mode mode);
 size_t yolov8s_sppf_scratch_floats(int side, int hidden, yolov8s_mode mode);
 

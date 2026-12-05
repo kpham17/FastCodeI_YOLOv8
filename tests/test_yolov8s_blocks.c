@@ -15,6 +15,8 @@
 } while (0)
 
 enum { HIDDEN = 32 };
+static const conv_activation projected_activation =
+    FASTCODE_ACTIVATION_BLOCK == 32 ? CONV_SILU : CONV_IDENTITY;
 
 static float *allocate(size_t count)
 {
@@ -54,6 +56,11 @@ static float reference_silu(float value)
     return (float)((double)value / (1.0 + exp(-(double)value)));
 }
 
+static float project(float value)
+{
+    return projected_activation == CONV_SILU ? reference_silu(value) : value;
+}
+
 static void check_c2f(int depth, int shortcut)
 {
     const int side = 8;
@@ -71,7 +78,7 @@ static void check_c2f(int depth, int shortcut)
                 -0.75f, -0.125f, 0.0f, 0);
     }
     prepare(layers + 1 + 2 * depth, (conv2d_spec){HIDDEN * (2 + depth), HIDDEN, 1, 1},
-            CONV_IDENTITY, 0.0f, 0.0f, 0.0f, 1);
+            projected_activation, 0.0f, 0.0f, 0.0f, 1);
 
     for (size_t i = 0; i < count; ++i) input[i] = (float)((int)(i % 89) - 44) / 64.0f;
     size_t direct_count = yolov8s_c2f_scratch_floats(side, HIDDEN, depth, YOLOV8S_DIRECT);
@@ -96,7 +103,7 @@ static void check_c2f(int depth, int shortcut)
             previous = shortcut ? v + previous : v;
             expected += previous * ((float)(j + 3) / 4.0f);
         }
-        CHECK(fabsf(direct[i] - expected) <= 1e-6f);
+        CHECK(fabsf(direct[i] - project(expected)) <= 1e-6f);
     }
 
     memset(direct, 0, count * sizeof(*direct));
@@ -140,8 +147,13 @@ static void check_trace(void *context, int index, yolov8s_feature view)
     pool_trace *trace = context;
     CHECK(index == trace->stages_seen && index < 4);
     CHECK(view.channels == HIDDEN && view.side == trace->side && view.count == trace->count);
-    CHECK(memcmp(view.data, trace->expected + (size_t)index * view.count,
-                 view.count * sizeof(float)) == 0);
+    const float *expected = trace->expected + (size_t)index * view.count;
+    if (projected_activation == CONV_IDENTITY) {
+        CHECK(memcmp(view.data, expected, view.count * sizeof(float)) == 0);
+    } else {
+        for (size_t i = 0; i < view.count; ++i)
+            CHECK(fabsf(view.data[i] - expected[i]) <= 1e-6f);
+    }
     ++trace->stages_seen;
 }
 
@@ -149,14 +161,16 @@ static void check_sppf(int side)
 {
     const size_t count = HIDDEN * side * side;
     conv_layer layers[2] = {0};
-    prepare(layers, (conv2d_spec){HIDDEN, HIDDEN, 1, 1}, CONV_IDENTITY,
+    prepare(layers, (conv2d_spec){HIDDEN, HIDDEN, 1, 1}, projected_activation,
             1.0f, 0.0f, 0.0f, 0);
-    prepare(layers + 1, (conv2d_spec){HIDDEN * 4, HIDDEN, 1, 1}, CONV_IDENTITY,
+    prepare(layers + 1, (conv2d_spec){HIDDEN * 4, HIDDEN, 1, 1}, projected_activation,
             0.0f, 0.0f, 0.0f, 1);
     float *input = allocate(count);
     float *expected = allocate(4 * count);
     float *output = allocate(count);
-    for (size_t i = 0; i < count; ++i) input[i] = (float)(i / 16) - (float)count;
+    for (size_t i = 0; i < count; ++i)
+        input[i] = projected_activation == CONV_SILU ? 0.125f + (float)(i / 32) / (float)count
+                                                     : (float)(i / 16) - (float)count;
     /* Each pool extends the strictly increasing spatial gradient by two
      * positions along both axes, stopping at the edge. */
     for (int stage = 0; stage < 4; ++stage) {
@@ -166,7 +180,7 @@ static void check_sppf(int side)
                 for (int x = 0; x < side; ++x) {
                     int column = x + 2 * stage < side ? x + 2 * stage : side - 1;
                     expected[(size_t)stage * count + tensor_index(c, y, x, side, side)] =
-                        input[tensor_index(c, row, column, side, side)];
+                        project(input[tensor_index(c, row, column, side, side)]);
                 }
             }
         }
@@ -186,7 +200,10 @@ static void check_sppf(int side)
             float sum = 0.0f;
             for (size_t stage = 0; stage < 4; ++stage)
                 sum += expected[stage * count + i] * ((float)(stage + 1) / 4.0f);
-            CHECK(output[i] == sum);
+            if (projected_activation == CONV_IDENTITY)
+                CHECK(output[i] == sum);
+            else
+                CHECK(fabsf(output[i] - project(sum)) <= 1e-6f);
         }
         _mm_free(scratch);
     }

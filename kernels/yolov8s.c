@@ -115,7 +115,7 @@ static int make_plan(int side, yolov8s_mode mode, workspace_plan *plan)
         (mode != YOLOV8S_BASELINE && mode != YOLOV8S_DIRECT))
         return MEMORY_BAD_ARGUMENT;
 
-    *plan = (workspace_plan){.input = elements(side, 16)};
+    *plan = (workspace_plan){.input = elements(side, FASTCODE_ACTIVATION_BLOCK)};
     for (int i = 0; i < LAYER_COUNT; ++i)
         plan->slot[i].last_consumer = i + 1;
     for (int i = 0; i < LAYER_COUNT; ++i)
@@ -163,6 +163,11 @@ static size_t layer_conv_count(layer_spec layer)
     case SPPF: return 2;
     default: return 0;
     }
+}
+
+int yolov8s_channel_block(void)
+{
+    return FASTCODE_ACTIVATION_BLOCK;
 }
 
 int yolov8s_model_load(yolov8s_model **out, const char *manifest, const char *parameters)
@@ -238,7 +243,9 @@ void yolov8s_workspace_destroy(yolov8s_workspace *workspace)
 int yolov8s_pack_input(yolov8s_workspace *workspace, const float *rgb, size_t count)
 {
     if (!workspace) return MEMORY_BAD_ARGUMENT;
-    int status = conv2d_pack_chw16(3, workspace->side, workspace->side, rgb, count,
+    int (*pack)(int, int, int, const float *, size_t, float *, size_t) =
+        FASTCODE_ACTIVATION_BLOCK == 32 ? conv2d_pack_chw32 : conv2d_pack_chw16;
+    int status = pack(3, workspace->side, workspace->side, rgb, count,
                                   workspace->storage, workspace->plan.input);
     if (!status) workspace->packed = true;
     return status;
@@ -288,16 +295,17 @@ int yolov8s_block_forward(const yolov8s_model *model, yolov8s_workspace *workspa
 static void upsample_nearest(yolov8s_feature input, float *output)
 {
     const int side = input.side;
-    const size_t row = (size_t)side * 2 * 16;
-    for (int block = 0; block < input.channels / 16; ++block) {
-        const float *src = input.data + (size_t)block * side * side * 16;
+    const int lanes = FASTCODE_ACTIVATION_BLOCK;
+    const size_t row = (size_t)side * 2 * lanes;
+    for (int block = 0; block < input.channels / lanes; ++block) {
+        const float *src = input.data + (size_t)block * side * side * lanes;
         float *dst = output + (size_t)block * row * side * 2;
         for (int y = 0; y < side; ++y) {
             float *first = dst + (size_t)y * row * 2;
             for (int x = 0; x < side; ++x) {
-                const float *pixel = src + ((size_t)y * side + x) * 16;
-                memcpy(first + x * 32, pixel, 16 * sizeof(float));
-                memcpy(first + x * 32 + 16, pixel, 16 * sizeof(float));
+                const float *pixel = src + ((size_t)y * side + x) * lanes;
+                memcpy(first + x * (2 * lanes), pixel, lanes * sizeof(float));
+                memcpy(first + x * (2 * lanes) + lanes, pixel, lanes * sizeof(float));
             }
             memcpy(first + row, first, row * sizeof(float));
         }

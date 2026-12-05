@@ -22,6 +22,10 @@ typedef struct {
 int conv2d_output_shape(conv2d_spec spec, int height, int width, conv2d_extent *out);
 size_t conv2d_packed_count(conv2d_spec spec);
 
+/* The CHW32 packer pads RGB to 32; other channel counts must be whole blocks. */
+int conv2d_pack_chw32(int channels, int height, int width, const float *chw,
+                     size_t chw_count, float *blocked, size_t blocked_count);
+
 /* Source is dense CHW or OIHW respectively. Destination is 64-byte aligned.
  * Capacities are in floats. Source and destination must be disjoint. */
 int conv2d_pack_chw16(int channels, int height, int width, const float *chw,

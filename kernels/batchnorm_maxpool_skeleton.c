@@ -304,9 +304,10 @@ int fast_maxpool2d(
     int W_out = (W + 2 * padding_w - kernel_w) / stride_w + 1;
     if (H_out <= 0 || W_out <= 0) return -1;
 
-    const int blocks = (C + 15) / 16;
-    const size_t input_block_stride = (size_t)H * W * 16;
-    const size_t output_block_stride = (size_t)H_out * W_out * 16;
+    const int lanes = FASTCODE_ACTIVATION_BLOCK;
+    const int blocks = (C - 1) / lanes + 1;
+    const size_t input_block_stride = (size_t)H * W * lanes;
+    const size_t output_block_stride = (size_t)H_out * W_out * lanes;
     const size_t input_batch_stride = (size_t)blocks * input_block_stride;
     const size_t output_batch_stride = (size_t)blocks * output_block_stride;
     const int fast_tile = kernel_h == 5 && kernel_w == 5 &&
@@ -315,31 +316,32 @@ int fast_maxpool2d(
 
     for (int n = 0; n < N; ++n) {
         for (int block = 0; block < blocks; ++block) {
-            const int valid = C - block * 16 < 16 ? C - block * 16 : 16;
+            const int valid = C - block * lanes < lanes ? C - block * lanes : lanes;
             const float *input_block = input + (size_t)n * input_batch_stride +
                                        (size_t)block * input_block_stride;
             float *output_block = output + (size_t)n * output_batch_stride +
                                   (size_t)block * output_block_stride;
             for (int oh = 0; oh < H_out; ++oh) {
                 for (int ow = 0; ow < W_out; ++ow) {
-                    int tile_valid = fast_tile && valid == 16 &&
+                    int tile_valid = fast_tile && valid % 16 == 0 &&
                                      oh % 5 == 2 && ow % 5 == 2 &&
                                      oh + 4 < H_out && ow + 4 < W_out &&
                                      oh >= 2 && ow >= 2 &&
                                      oh < H - 6 && ow < W - 6;
                     if (tile_valid) {
-                        maxpool_tile_5x5_chw16_avx512(
-                            input_block + ((size_t)(oh - 2) * W + ow - 2) * 16,
-                            output_block + ((size_t)oh * W_out + ow) * 16,
-                            W * 16, W_out * 16);
+                        for (int half = 0; half < valid; half += 16)
+                            maxpool_tile_5x5_avx512(
+                                input_block + ((size_t)(oh - 2) * W + ow - 2) * lanes + half,
+                                output_block + ((size_t)oh * W_out + ow) * lanes + half,
+                                W * lanes, W_out * lanes);
                         ow += 4;
                         continue;
                     }
                     for (int c = 0; c < valid; ++c) {
-                        output_block[((size_t)oh * W_out + ow) * 16 + c] =
-                            scalar_maxpool_pixel_chw16(
+                        output_block[((size_t)oh * W_out + ow) * lanes + c] =
+                            scalar_maxpool_pixel_blocked(
                                 input, H, W, C, n, oh, ow,
-                                block * 16 + c, kernel_h, kernel_w,
+                                block * lanes + c, kernel_h, kernel_w,
                                 stride_h, stride_w, padding_h, padding_w);
                     }
                 }

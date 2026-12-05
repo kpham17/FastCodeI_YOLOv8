@@ -91,6 +91,7 @@ static void trace_layer(void *opaque, int layer, yolov8s_feature feature)
 
 int main(int argc, char **argv)
 {
+    require(yolov8s_channel_block() == FASTCODE_ACTIVATION_BLOCK, "Unexpected activation layout");
     if (argc != 3) {
         fprintf(stderr, "usage: %s params.tsv params.f32\n", argv[0]);
         return 2;
@@ -100,7 +101,7 @@ int main(int argc, char **argv)
         yolov8s_memory direct, baseline;
         require(!yolov8s_workspace_size(side, YOLOV8S_DIRECT, &direct) &&
                 !yolov8s_workspace_size(side, YOLOV8S_BASELINE, &baseline), "Workspace plan failed");
-        require(direct.input_bytes == (size_t)16 * side * side * sizeof(float) &&
+        require(direct.input_bytes == (size_t)FASTCODE_ACTIVATION_BLOCK * side * side * sizeof(float) &&
                 direct.scratch_bytes < baseline.scratch_bytes && direct.eliminated_copy_bytes &&
                 !baseline.eliminated_copy_bytes, "Unexpected workspace sizes");
     }

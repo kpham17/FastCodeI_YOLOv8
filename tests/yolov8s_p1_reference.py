@@ -54,19 +54,27 @@ class Feature(C.Structure):
     def shape(self):
         return self.channels, self.side, self.side
 
-    def chw16(self):
-        if (not self.data or self.channels <= 0 or self.channels % 16 or self.side <= 0
+    channel_block = 16
+
+    def blocked(self):
+        block = self.channel_block
+        if (not self.data or self.channels <= 0 or self.channels % block or self.side <= 0
                 or self.count != self.channels * self.side * self.side):
             raise ValueError(f"Invalid native feature shape={self.shape} count={self.count}")
         if C.cast(self.data, C.c_void_p).value % 64:
             raise ValueError("Native feature has an unaligned address")
         array = np.ctypeslib.as_array(self.data, (self.count,)).reshape(
-            self.channels // 16, self.side, self.side, 16)
+            self.channels // block, self.side, self.side, block)
         array.flags.writeable = False
         return array
 
+    def chw16(self):
+        if self.channel_block != 16:
+            raise ValueError("Use blocked() for a CHW32 feature")
+        return self.blocked()
+
     def chw(self):
-        return self.chw16().transpose(0, 3, 1, 2).reshape(self.shape)
+        return self.blocked().transpose(0, 3, 1, 2).reshape(self.shape)
 
 
 class Memory(C.Structure):
@@ -84,6 +92,13 @@ class Native:
         self.params = params.resolve()
         self.model = C.c_void_p()
         lib = self.lib
+        query = getattr(lib, "yolov8s_channel_block", None)
+        if query is not None:
+            query.argtypes = []
+            query.restype = C.c_int
+        self.channel_block = query() if query is not None else 16
+        if self.channel_block not in (16, 32):
+            raise ValueError(f"Unknown channel block width {self.channel_block}")
         handle = C.c_void_p
         new_handle = C.POINTER(handle)
         span = [p0.FLOAT_PTR, C.c_size_t]
@@ -149,6 +164,7 @@ class Workspace:
             def dispatch(_, index, feature):
                 if not errors:
                     try:
+                        feature.channel_block = self.native.channel_block
                         trace(index, feature)
                     except BaseException as exc:
                         errors.append(exc)
@@ -162,7 +178,10 @@ class Workspace:
     def forward(self, trace=None):
         output = (Feature * 3)()
         self._call(self.native.lib.yolov8s_forward, trace, output)
-        return tuple(output)
+        features = tuple(output)
+        for feature in features:
+            feature.channel_block = self.native.channel_block
+        return features
 
     def block(self, layer, source, output, trace=None):
         self._call(self.native.lib.yolov8s_block_forward, trace,
@@ -262,15 +281,16 @@ def _layer_shape(layer, size):
 def _digest(feature, shape):
     if feature.shape != shape:
         raise ValueError(f"Native feature shape {feature.shape}, expected {shape}")
-    return hashlib.sha256(feature.chw16()).digest()
+    return hashlib.sha256(feature.blocked()).digest()
 
 
 def _compare(label, feature, expected, tolerance):
     atol, rtol = tolerance
     if tuple(expected.shape) != (1, *feature.shape):
         raise ValueError(f"{label} native shape {feature.shape}, PyTorch shape {tuple(expected.shape)}")
-    actual = feature.chw16().reshape(feature.channels // 16, -1, 16)
-    reference = expected.contiguous().numpy().reshape(feature.channels // 16, 16, -1)
+    block = feature.channel_block
+    actual = feature.blocked().reshape(feature.channels // block, -1, block)
+    reference = expected.contiguous().numpy().reshape(feature.channels // block, block, -1)
     max_abs = max_rel = squared_error = 0.0
     violations = nonfinite = reference_nonfinite = 0
     # Compare in physical channel blocks and bounded spatial slices to avoid
@@ -339,8 +359,9 @@ def _validate_blocks(workspace, model, tensor, label, baseline=None):
         packed = p0.aligned(source.numel())
         # The PyTorch activation is the identical input to both native modes.
         # Copy CHW into the layout of the isolated C API outside the block call.
-        source_blocks = source.contiguous().numpy().reshape(-1, 16, side, side)
-        packed.reshape(-1, side, side, 16)[...] = source_blocks.transpose(0, 2, 3, 1)
+        block = workspace.native.channel_block
+        source_blocks = source.contiguous().numpy().reshape(-1, block, side, side)
+        packed.reshape(-1, side, side, block)[...] = source_blocks.transpose(0, 2, 3, 1)
         output = p0.aligned(expected.numel())
         output.fill(np.nan)
         regions = []
@@ -366,6 +387,7 @@ def _validate_blocks(workspace, model, tensor, label, baseline=None):
         if index == SPPF and len(regions) != 4:
             raise ValueError(f"{label} expected four SPPF regions, got {len(regions)}")
         feature = Feature(*p0.span(output), channels, side)
+        feature.channel_block = block
         digest = _digest(feature, (channels, side, side))
         if baseline is None:
             _compare(f"{label} isolated {'SPPF' if index == SPPF else 'C2f'} {index:02d}",
@@ -396,7 +418,7 @@ def main():
           f"max_rel denominator floor={RELATIVE_FLOOR:g}", flush=True)
 
     with Native(args.library, args.out) as native:
-        print(f"Prepared weight bytes={native.weight_bytes}", flush=True)
+        print(f"Activation layout=CHW{native.channel_block} Prepared weight bytes={native.weight_bytes}", flush=True)
         for size in args.sizes:
             for name, image in (("random", None), ("image", args.image)):
                 label = f"size={size} input={name}"

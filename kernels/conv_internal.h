@@ -9,6 +9,8 @@ int conv2d_check_spans(const float *source, size_t source_count, size_t needed_s
 int conv2d_pack_paired_oihw(conv2d_spec spec, const float *oihw, size_t oihw_count,
                             float *packed, size_t packed_count);
 
+size_t conv_layer_packed_count(conv2d_spec spec);
+int conv_layer_output_shape(conv2d_spec spec, int height, int width, conv2d_extent *out);
 size_t conv_layer_param_count(conv2d_spec spec);
 int conv_layer_prepare_affine(conv_layer *layer, conv2d_spec spec, conv_activation activation,
                                const float *weights, size_t weights_count,

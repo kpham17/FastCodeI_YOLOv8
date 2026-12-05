@@ -9,7 +9,7 @@ int universal_concat_f32(const universal_concat_view *v,size_t k,float *out,
         return MEMORY_OVERFLOW;
     for(size_t i=0;i<k;++i) {
         size_t count,bytes;
-        if(!v[i].data || !v[i].channels || v[i].channels%16) return MEMORY_BAD_ARGUMENT;
+        if(!v[i].data || !v[i].channels || v[i].channels%FASTCODE_ACTIVATION_BLOCK) return MEMORY_BAD_ARGUMENT;
         if(co>SIZE_MAX-v[i].channels || !memory_mul(np,v[i].channels,&count) ||
            !memory_span(v[i].data,count,&bytes)) return MEMORY_OVERFLOW;
         if(v[i].capacity<count) return MEMORY_CAPACITY;

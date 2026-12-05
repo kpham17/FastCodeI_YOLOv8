@@ -3,20 +3,21 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "memory_layout.h"
 /* Test/benchmark-only layout conversion, never called by a kernel. Physical
  * traversal increments a cursor; logical address uses NHWC coordinates. */
 static void memory_pack(float *d,const float *s,size_t n,size_t h,size_t w,size_t c) {
     size_t cursor=0;
-    for(size_t b=0;b<n;++b) for(size_t cb=0;cb<c;cb+=16)
+    for(size_t b=0;b<n;++b) for(size_t cb=0;cb<c;cb+=FASTCODE_ACTIVATION_BLOCK)
         for(size_t y=0;y<h;++y) for(size_t x=0;x<w;++x)
-            for(size_t lane=0;lane<16;++lane)
+            for(size_t lane=0;lane<FASTCODE_ACTIVATION_BLOCK;++lane)
                 memcpy(d+cursor++,s+((b*h+y)*w+x)*c+cb+lane,4);
 }
 static void memory_unpack(float *d,const float *s,size_t n,size_t h,size_t w,size_t c) {
     size_t cursor=0;
-    for(size_t b=0;b<n;++b) for(size_t cb=0;cb<c;cb+=16)
+    for(size_t b=0;b<n;++b) for(size_t cb=0;cb<c;cb+=FASTCODE_ACTIVATION_BLOCK)
         for(size_t y=0;y<h;++y) for(size_t x=0;x<w;++x)
-            for(size_t lane=0;lane<16;++lane)
+            for(size_t lane=0;lane<FASTCODE_ACTIVATION_BLOCK;++lane)
                 memcpy(d+((b*h+y)*w+x)*c+cb+lane,s+cursor++,4);
 }
 static inline void memory_bits(float *p,size_t n,uint32_t seed) {

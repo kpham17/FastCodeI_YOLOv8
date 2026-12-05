@@ -109,8 +109,8 @@ def native_case(native, workspace, tensor, cpus):
 
     return {"graph": workspace.forward, "rgb_to_features": rgb_to_features,
             "pack_only": lambda: workspace.pack(tensor)}, {
-                "team": team, "shapes": expected, "memory": memory,
-                "hashes": [hashlib.sha256(feature.chw16()).hexdigest() for feature in features],
+                "team": team, "shapes": expected, "memory": memory, "layout": f"CHW{native.channel_block}",
+                "hashes": [hashlib.sha256(feature.blocked()).hexdigest() for feature in features],
             }
 
 
@@ -170,6 +170,7 @@ def main():
     parser.add_argument("cpus", type=lambda text: [int(cpu) for cpu in text.split(",")])
     for name in ("checkpoint", "image", "library", "params", "old-library", "old-params", "out"):
         parser.add_argument(f"--{name}", type=Path)
+    parser.add_argument("--require-equivalent", action="store_true")
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
@@ -187,6 +188,10 @@ def main():
                 if args.backend == "ab":
                     with Native(args.old_library, args.old_params) as old, old.workspace(args.side, DIRECT) as prior:
                         prior.pack(tensor)
+                        old_hashes = [hashlib.sha256(feature.blocked()).hexdigest() for feature in prior.forward()]
+                        metadata["old_hashes"] = old_hashes
+                        if args.require_equivalent and old_hashes != metadata["hashes"]:
+                            raise RuntimeError("A/B results differ bitwise")
                         result = measure(args, {"fused_graph": workspace.forward, "previous_graph": prior.forward}, topology)
                 else:
                     result = measure(args, operations, topology)

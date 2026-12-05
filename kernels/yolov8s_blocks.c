@@ -34,8 +34,8 @@ size_t yolov8s_c2f_scratch_floats(int side, int hidden, int depth, yolov8s_mode 
 
 size_t yolov8s_sppf_scratch_floats(int side, int hidden, yolov8s_mode mode)
 {
-    /* The largest row offset in a 5x5 pool tile is 8 * side * 16. */
-    if (!valid_mode(mode) || side > INT_MAX / (8 * 16) || hidden > INT_MAX / 4)
+    /* The largest row offset in a 5x5 pool tile is 8 * side * FASTCODE_ACTIVATION_BLOCK. */
+    if (!valid_mode(mode) || side > INT_MAX / (8 * FASTCODE_ACTIVATION_BLOCK) || hidden > INT_MAX / 4)
         return 0;
     return scratch_floats(side, hidden, mode == YOLOV8S_DIRECT ? 4 : 8);
 }
@@ -49,7 +49,7 @@ typedef struct {
 static int check_buffers(const block_buffer buffers[3], const conv_layer *layers, int layer_count)
 {
     /* All offsets derive from the checked scratch size. A region contains
-     * whole CHW16 blocks, so its start has the same alignment as scratch. */
+     * whole channel blocks, so its start has the same alignment as scratch. */
     size_t bytes[3];
     for (int i = 0; i < 3; ++i) {
         if (!buffers[i].data || (uintptr_t)buffers[i].data % 64) return MEMORY_BAD_ARGUMENT;
@@ -86,7 +86,7 @@ static int layer_shape(const conv_layer *layer, int side, int input_channels,
         spec.kernel_size != kernel || spec.stride != 1 ||
         (layer->activation != CONV_IDENTITY && layer->activation != CONV_SILU))
         return MEMORY_BAD_ARGUMENT;
-    return conv2d_output_shape(spec, side, side, extent);
+    return conv_layer_output_shape(spec, side, side, extent);
 }
 
 static int concat_regions(const float *regions, size_t count, int region_count,
@@ -197,7 +197,7 @@ int yolov8s_sppf_forward(const conv_layer *layers, int side, yolov8s_mode mode,
     if (trace) trace(context, 0, (yolov8s_feature){scratch, count, hidden, side});
     for (int i = 1; i < 4; ++i) {
         float *region = scratch + i * count;
-        status = fast_maxpool2d(region - count, region, 1, side, side, hidden, 5, 5, 1, 1, 2, 2);
+        status = yolov8s_sppf_pool(region - count, region, side, hidden);
         if (status) return status;
         if (trace) trace(context, i, (yolov8s_feature){region, count, hidden, side});
     }

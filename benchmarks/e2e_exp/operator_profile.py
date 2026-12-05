@@ -85,12 +85,16 @@ def profile_once(profile, native, workspace, side, fds, metrics, trial):
         rows.append(row)
     if tuple(row["layer"] for row in rows if row["kind"] == "layer") != TRACE_STAGES:
         raise RuntimeError("Incomplete layer profile")
-    expected = {"layer": 20, "conv_bn": 45, "silu": 45, "pool": 3, "add": 6,
-                "concat": 2, "upconcat": 2, "forward": 1}
+    expected = Counter({"layer": 20, "conv_bn": 45, "silu": 45 if native.channel_block == 16 else 0,
+                "pool": 3, "add": 6,
+                "concat": 2, "upconcat": 2, "forward": 1})
     counts = Counter(row["kind"] for row in rows)
     if counts != expected:
         raise RuntimeError(f"Unexpected operator count: {counts}")
-    hashes = [hashlib.sha256(feature.chw16()).hexdigest() for feature in features]
+    features = tuple(features)
+    for feature in features:
+        feature.channel_block = native.channel_block
+    hashes = [hashlib.sha256(feature.blocked()).hexdigest() for feature in features]
     return rows, hashes
 
 
@@ -118,7 +122,7 @@ def main():
         profile.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(Feature), C.POINTER(Event),
                             C.c_size_t, C.POINTER(C.c_int), C.c_size_t]
         profile.restype = C.c_int
-        reference = [hashlib.sha256(feature.chw16()).hexdigest() for feature in ws.forward()]
+        reference = [hashlib.sha256(feature.blocked()).hexdigest() for feature in ws.forward()]
         walls, counters = [], []
         for trial in range(1, args.wall_trials + 1):
             rows, hashes = profile_once(profile, native, ws, args.side, (), (), trial)
@@ -142,7 +146,8 @@ def main():
             raise RuntimeError("The OpenMP team's TIDs or placement changed")
     result = {"side": args.side, "threads": len(args.cpus), "topology": topology, "team": team,
               "wall": walls, "pmu": counters, "counter_problem": problem, "hashes": reference,
-              "mode": args.mode}
+              "mode": args.mode, "layout": f"CHW{native.channel_block}",
+              "conv_scope": "Conv+BN+SiLU" if native.channel_block == 32 else "Conv+BN"}
     args.out.write_text(json.dumps(result, indent=2) + "\n")
     print(args.side, len(args.cpus), args.mode, len(walls), len(counters), problem or "ok", flush=True)
 

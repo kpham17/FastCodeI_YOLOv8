@@ -1,6 +1,10 @@
 #include "conv_internal.h"
+#if FASTCODE_ACTIVATION_BLOCK == 32
+#include "fused_conv.h"
+#else
 #include "fused_conv2d_bn_threaded_L1.h"
 #include "silu.h"
+#endif
 
 #include <immintrin.h>
 #include <math.h>
@@ -9,7 +13,7 @@
 
 size_t conv_layer_param_count(conv2d_spec spec)
 {
-    size_t packed_count = conv2d_packed_count(spec);
+    size_t packed_count = conv_layer_packed_count(spec);
     if (!packed_count) return 0;
     size_t channels = (size_t)spec.output_channels;
     if (packed_count > (size_t)PTRDIFF_MAX / sizeof(float) - 2 * channels) return 0;
@@ -20,9 +24,10 @@ static int prepare(conv_layer *layer, conv2d_spec spec, conv_activation activati
                    const float *weights, size_t weights_count, const float *bias, size_t bias_count,
                    const conv_batchnorm *bn, const float *affine_scale)
 {
-    size_t packed_count = conv2d_packed_count(spec);
+    size_t packed_count = conv_layer_packed_count(spec);
     if (!layer || layer->params || !weights || !packed_count ||
-        (activation != CONV_IDENTITY && activation != CONV_SILU))
+        (activation != CONV_IDENTITY && activation != CONV_SILU) ||
+        (FASTCODE_ACTIVATION_BLOCK == 32 && activation != CONV_SILU))
         return MEMORY_BAD_ARGUMENT;
     size_t channels = (size_t)spec.output_channels;
     size_t channel_weights = (size_t)spec.input_channels * spec.kernel_size * spec.kernel_size;
@@ -100,7 +105,7 @@ int conv_layer_forward(const conv_layer *layer, int height, int width,
 {
     if (!layer || !layer->params) return MEMORY_BAD_ARGUMENT;
     conv2d_extent extent;
-    int status = conv2d_output_shape(layer->spec, height, width, &extent);
+    int status = conv_layer_output_shape(layer->spec, height, width, &extent);
     if (status) return status;
     conv2d_spec spec = layer->spec;
     size_t param_count = conv_layer_param_count(spec);
@@ -111,9 +116,18 @@ int conv_layer_forward(const conv_layer *layer, int height, int width,
     status = conv2d_check_spans(layer->params, param_count, param_count,
                                 output, output_count, extent.output_count, 64);
     if (status) return status;
-    const float *shift = layer->params + conv2d_packed_count(spec);
+    const float *shift = layer->params + conv_layer_packed_count(spec);
     const float *scale = shift + spec.output_channels;
-    int physical_c = spec.input_channels == 3 ? 16 : spec.input_channels;
+    int physical_c = spec.input_channels == 3 ? FASTCODE_ACTIVATION_BLOCK : spec.input_channels;
+#if FASTCODE_ACTIVATION_BLOCK == 32
+    if (layer->activation != CONV_SILU) return MEMORY_BAD_ARGUMENT;
+    if (spec.kernel_size == 1)
+        fused_conv_1x1_kernel_chw32(input, height, width, physical_c, layer->params,
+                                  scale, shift, spec.output_channels, output, 0);
+    else
+        fused_conv_3x3_kernel_chw32(input, height, width, physical_c, layer->params,
+                                  scale, shift, spec.output_channels, spec.stride, output, 0);
+#else
     if (spec.kernel_size == 1)
         conv_1x1_bn_stride1_chwc_yolov8l_flat_6x32_omp(input, height, width, physical_c,
             layer->params, scale, shift, spec.output_channels, output, 0);
@@ -121,6 +135,7 @@ int conv_layer_forward(const conv_layer *layer, int height, int width,
         conv_3x3_bn(input, height, width, physical_c, layer->params, scale, shift,
             spec.output_channels, spec.stride, output, 0);
     if (layer->activation == CONV_SILU) silu_f32(output, output, extent.output_count);
+#endif
     return MEMORY_OK;
 }
 

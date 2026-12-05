@@ -4,9 +4,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* One image: up [Cu/16][H][W][16], skip [Cs/16][2H][2W][16],
- * out [(Cu+Cs)/16][2H][2W][16], up channels first. Positive dimensions,
- * positive Cu,Cs divisible by 16. All capacities in floats. Output disjoint
+/* One image: up [Cu/B][H][W][B], skip [Cs/B][2H][2W][B],
+ * out [(Cu+Cs)/B][2H][2W][B], up channels first, B=FASTCODE_ACTIVATION_BLOCK. Positive dimensions,
+ * positive Cu,Cs divisible by B. All capacities in floats. Output disjoint
  * from both input spans. Float alignment sufficient. Invalid calls do not
  * write; zero sizes are errors. No intermediate tensor or allocation. */
 int fused_upconcat_f32(const float *up,size_t up_capacity,

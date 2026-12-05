@@ -3,12 +3,12 @@
 
 #include <immintrin.h>
 #include <math.h>
+#include "memory_layout.h"
 
 /*
- * CHW16 storage is [N][ceil(C / 16)][H][W][16].  The channel block is the
- * innermost dimension, so one ZMM load contains one spatial value.
+ * Spatial values hold one channel block, with one ZMM per 16-channel half.
  */
-static inline float scalar_maxpool_pixel_chw16(
+static inline float scalar_maxpool_pixel_blocked(
     const float *input,
     int H, int W, int C,
     int n, int out_h, int out_w, int c,
@@ -16,10 +16,11 @@ static inline float scalar_maxpool_pixel_chw16(
     int stride_h, int stride_w,
     int padding_h, int padding_w)
 {
-    const int blocks = (C + 15) / 16;
-    const int block = c / 16;
-    const int lane = c % 16;
-    const size_t plane_stride = (size_t)H * W * 16;
+    const int lanes = FASTCODE_ACTIVATION_BLOCK;
+    const int blocks = (C - 1) / lanes + 1;
+    const int block = c / lanes;
+    const int lane = c % lanes;
+    const size_t plane_stride = (size_t)H * W * lanes;
     const size_t batch_stride = (size_t)blocks * plane_stride;
     float max_val = -INFINITY;
     int h_start = out_h * stride_h - padding_h;
@@ -33,7 +34,7 @@ static inline float scalar_maxpool_pixel_chw16(
             if (in_w < 0 || in_w >= W) continue;
             size_t index = (size_t)n * batch_stride +
                            (size_t)block * plane_stride +
-                           ((size_t)in_h * W + in_w) * 16 + lane;
+                           ((size_t)in_h * W + in_w) * lanes + lane;
             if (input[index] > max_val) max_val = input[index];
         }
     }
@@ -45,7 +46,7 @@ static inline float scalar_maxpool_pixel_chw16(
  * block. The 25 accumulators are the largest square output tile that fits
  * alongside an input vector in the 32 ZMM registers.
  */
-static inline void maxpool_tile_5x5_chw16_avx512(
+static inline void maxpool_tile_5x5_avx512(
     const float *restrict in_ptr,
     float *restrict out_ptr,
     int in_stride_h,
@@ -67,7 +68,7 @@ static inline void maxpool_tile_5x5_chw16_avx512(
         const float *row = in_ptr + kh * in_stride_h;
 #pragma GCC unroll 9
         for (int kw = 0; kw < 9; ++kw) {
-            __m512 value = _mm512_loadu_ps(row + kw * 16);
+            __m512 value = _mm512_loadu_ps(row + kw * FASTCODE_ACTIVATION_BLOCK);
             const int oh_begin = kh > 4 ? kh - 4 : 0;
             const int oh_end = kh < 5 ? kh : 4;
             const int ow_begin = kw > 4 ? kw - 4 : 0;
@@ -83,7 +84,7 @@ static inline void maxpool_tile_5x5_chw16_avx512(
     for (int oh = 0; oh < 5; ++oh) {
         for (int ow = 0; ow < 5; ++ow) {
             _mm512_storeu_ps(
-                out_ptr + oh * out_stride_h + ow * 16, a[oh][ow]);
+                out_ptr + oh * out_stride_h + ow * FASTCODE_ACTIVATION_BLOCK, a[oh][ow]);
         }
     }
 }
