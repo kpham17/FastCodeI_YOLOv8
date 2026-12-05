@@ -140,9 +140,80 @@ The raw cycle rate uses logical channel counts and includes nominal padding
 taps. The RGB stem uses 16 physical input lanes for three logical channels.
 The 640 P4 bottleneck measured 32.12 nominal FLOPs per core cycle. Counting
 only in-bounds taps for that case gives about 31.06. The timing rows measure
-individual workloads. The legacy kernel comparison remains N/A because the
-old path was outside the verified benchmark suite.
+individual workloads. The repeat run below includes the stock comparison.
 
 The native logs are retained locally under
 `build/p0/ece020-runs/results-16f79b0`. The results archive SHA-256 is
 `d11e8e3c627ae57004df6edd2d7bd4b40f38239b51120b637955b1505ff0c895`.
+
+## Repeat run and stock comparison on ece020
+
+The second December 4, 2026 run built P0 snapshot
+`0302f5b71e7cfe6f9a21cc5a18530d9748085aaa` in
+`/scratch/zihengli-yolov8s-p0-rerun.0TdXbb`. It used the same Xeon Silver 4208,
+GCC 8.5.0, optimization flags, checkpoint, Python 3.11.13, PyTorch 2.6.0+cpu,
+Ultralytics 8.4.12, and NumPy 2.4.6. The fresh build passed `check-p0`,
+`check-memory`, `check-chunk`, and `check-p0-sanitize` with Clang 20.1.8
+and GNU assembler for the sanitizer run. Correctness ran on logical CPU 6,
+with SMT sibling 22 idle in the selection sample.
+
+| Reference check | Full tensor cases | Worst absolute error | Worst relative error |
+| --- | ---: | ---: | ---: |
+| P0 raw convolution | 75 | `1.0252e-5` | `1.49143e-1` |
+| P0 prepared checkpoint Conv | 15 | `1.2207e-4` | `1.45266e-1` |
+| P0 SiLU | 15 | `7.62939e-6` | `3.47132e-6` |
+| P0 maxpool | 9 | 0 | 0 |
+| Stock 3×3 raw convolution | 33 | `1.19209e-5` | `1.03085e-1` |
+| Stock 3×3 through the P0 prepared wrapper | 6 | `1.06812e-4` | `2.12067e-1` |
+
+All checks had zero tolerance violations and zero nonfinite outputs. The
+stock control used the 3×3 6×32 function from `include/conv2D_newest.h` at
+`619e7c0` with the same P0 input packing, weight packing, and benchmark
+harness. The stock 3×3 control passed ASan and UBSan on small cases, then
+passed the PyTorch sweep for all 33 eligible raw shapes before timing.
+Stock 1×1 timings are N/A because the original loop can form a pointer
+beyond the input allocation after the final input block of a spatial tile.
+
+P0 and stock timings were interleaved on logical CPU 13. The selection
+sample showed 0.00% activity on both CPU 13 and SMT sibling 29. Every
+size and variant ran in three separate processes. Each workload used two
+warmups and seven timed calls per process. Medians are medians of the three
+process medians, with ranges across all 21 calls. Setup is measured separately.
+Raw rates use the same nominal padding convention above. Hardware core
+counters were available for all 72 P0 and 36 stock workload/process pairs.
+
+| Image | Workload | P0 raw ms (range) | P0 prepared ms (range) | P0 setup ms | P0 raw FLOPs/core cycle | Stock raw ms (range) | Stock/P0 raw time |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 640 | RGB stem | 18.71 (17.57–22.92) | 24.16 (22.92–26.76) | 15.03 | 5.53 | 18.06 (17.28–20.43) | 0.97× |
+| 640 | P2 C2f first Conv | 3.81 (3.78–4.84) | 6.42 (6.36–8.18) | 5.63 | 30.81 | N/A | N/A |
+| 640 | P3 C2f first Conv | 3.72 (3.69–4.21) | 5.20 (5.02–5.61) | 2.08 | 31.66 | N/A | N/A |
+| 640 | P3 bottleneck | 8.45 (8.29–10.69) | 9.14 (9.07–11.62) | 1.18 | 31.65 | 8.76 (8.59–11.02) | 1.04× |
+| 640 | P3 downsample | 17.24 (16.83–17.95) | 18.91 (18.29–20.72) | 6.12 | 31.25 | 17.86 (17.27–22.30) | 1.04× |
+| 640 | P4 bottleneck | 8.36 (8.17–9.35) | 8.81 (8.57–10.26) | 1.29 | 31.63 | 8.62 (8.40–10.84) | 1.03× |
+| 640 | SPPF final Conv | 7.75 (7.51–8.49) | 8.09 (7.92–8.66) | 2.99 | 30.58 | N/A | N/A |
+| 640 | Neck layer 12 first Conv | 11.54 (11.27–14.28) | 12.24 (12.03–15.44) | 3.80 | 31.17 | N/A | N/A |
+| 1024 | RGB stem | 47.76 (46.45–56.80) | 63.61 (60.25–66.66) | 35.75 | 5.43 | 45.99 (44.48–51.98) | 0.96× |
+| 1024 | P2 C2f first Conv | 9.97 (9.76–12.57) | 17.22 (16.60–20.19) | 13.73 | 30.63 | N/A | N/A |
+| 1024 | P3 C2f first Conv | 10.26 (9.75–12.69) | 13.55 (13.07–16.89) | 7.38 | 30.80 | N/A | N/A |
+| 1024 | P3 bottleneck | 21.96 (21.32–23.58) | 24.00 (23.27–25.29) | 2.69 | 31.61 | 22.81 (21.87–28.33) | 1.04× |
+| 1024 | P3 downsample | 46.94 (45.63–51.24) | 50.14 (48.65–58.16) | 13.90 | 29.76 | 45.82 (45.18–55.32) | 0.98× |
+| 1024 | P4 bottleneck | 22.24 (21.67–28.10) | 22.83 (22.03–28.74) | 1.82 | 30.90 | 22.48 (21.92–23.73) | 1.01× |
+| 1024 | SPPF final Conv | 20.14 (19.75–24.95) | 21.34 (20.68–24.69) | 4.43 | 30.32 | N/A | N/A |
+| 1024 | Neck layer 12 first Conv | 42.33 (41.55–50.44) | 42.60 (40.92–50.29) | 8.15 | 21.74 | N/A | N/A |
+| 2048 | RGB stem | 199.45 (194.61–207.88) | 259.88 (251.72–265.52) | 136.31 | 5.32 | 182.22 (179.89–195.86) | 0.91× |
+| 2048 | P2 C2f first Conv | 40.76 (39.50–46.70) | 68.51 (67.32–77.31) | 53.22 | 30.52 | N/A | N/A |
+| 2048 | P3 C2f first Conv | 40.44 (39.91–49.64) | 54.52 (53.95–59.09) | 26.79 | 30.34 | N/A | N/A |
+| 2048 | P3 bottleneck | 91.91 (88.39–104.81) | 97.61 (94.84–110.50) | 13.76 | 30.31 | 89.95 (88.87–113.67) | 0.98× |
+| 2048 | P3 downsample | 186.18 (183.45–198.18) | 200.11 (197.49–214.82) | 54.01 | 30.02 | 187.18 (182.66–225.79) | 1.01× |
+| 2048 | P4 bottleneck | 89.59 (87.81–100.73) | 92.84 (91.61–101.98) | 7.96 | 31.21 | 90.32 (89.09–96.75) | 1.01× |
+| 2048 | SPPF final Conv | 123.94 (121.34–133.36) | 126.15 (125.43–138.15) | 15.72 | 19.92 | N/A | N/A |
+| 2048 | Neck layer 12 first Conv | 211.94 (209.91–216.38) | 220.00 (216.09–228.51) | 40.72 | 17.46 | N/A | N/A |
+
+The stock/P0 ratio divides the stock raw median by the P0 raw median.
+At 2048, the P0 raw RGB stem was about 9.5% slower than stock. The other
+measured 3×3 medians were within about 5% of stock, with overlapping trial
+ranges. No further optimization changes were made in this run.
+
+The repeat logs, runner scripts, and checkpoint provenance are retained
+under `build/p0/ece020-rerun/results-0302f5b`. The results archive SHA-256 is
+`7372087d856eb311058061b5e60e0ddf74baf15a868fc6119a9407c09ef95570`.
