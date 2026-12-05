@@ -98,9 +98,11 @@ phase guarded-p0-sanitizer make check-p0-sanitize CC='clang -fno-integrated-as' 
 phase guarded-sanitized-pool ./build/p0/pool_san.x || :
 phase guarded-sanitized-memory ./build/p0/memory_san.x --small || :
 
-phase guarded-p1-correctness make check-p1 CC=gcc "CFLAGS=$flags" "P1_PARAMS=$params" || :
+phase guarded-p1-correctness make check-p1 CC=gcc "CFLAGS=$flags" "P1_PARAMS=$params" ||
+    phase guarded-p1-graph ./build/p1/test_yolov8s_graph.x "$params/params.tsv" "$params/params.f32" || :
 phase guarded-p1-sanitizer make check-p1-sanitize CC='clang -fno-integrated-as' \
-    "P0_SANFLAGS=$sanflags" "P1_PARAMS=$params" || :
+    "P0_SANFLAGS=$sanflags" "P1_PARAMS=$params" ||
+    phase guarded-p1-graph-sanitizer ./build/p1/graph_san.x "$params/params.tsv" "$params/params.f32" || :
 read -r -a sanitize_args <<< "$sanflags"
 phase guarded-boundary-build clang -fno-integrated-as "${sanitize_args[@]}" -Iinclude \
     tests/test_silu_v2_boundaries.c kernels/silu.c -lm -o build/p1/boundary_san.x
