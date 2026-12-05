@@ -12,6 +12,35 @@ void chw32_pack_rgb(const float *rgb, int h, int w, float *out) {
     }
 }
 
+void chw32_pack_rgb_omp(const float *rgb,int h,int w,float *out,int threads) {
+    const ptrdiff_t pixels=(ptrdiff_t)h*w;
+    const int parallel=threads>1 && pixels>=4096;
+    // Use temporal stores when one core can consume its just-packed data.
+    const int streaming=parallel && pixels>=8192;
+    #pragma omp parallel num_threads(threads > 0 ? threads : 1) if(parallel)
+    {
+        const __m512 zero=_mm512_setzero_ps();
+        if (streaming) {
+            #pragma omp for schedule(static) nowait
+            for (ptrdiff_t i=0;i<pixels;++i) {
+                float *dst=out+i*32;
+                const __m512 rgb3=_mm512_maskz_loadu_ps(7,rgb+i*3);
+                _mm512_stream_ps(dst,rgb3);
+                _mm512_stream_ps(dst+16,zero);
+            }
+            _mm_sfence();
+        } else {
+            #pragma omp for schedule(static) nowait
+            for (ptrdiff_t i=0;i<pixels;++i) {
+                float *dst=out+i*32;
+                const __m512 rgb3=_mm512_maskz_loadu_ps(7,rgb+i*3);
+                _mm512_store_ps(dst,rgb3);
+                _mm512_store_ps(dst+16,zero);
+            }
+        }
+    }
+}
+
 void chw32_pack_weights(const float *oihw, int ci, int co, int k, float *packed) {
     const int tap_count = k * k;
     const int inner = k == 1 ? 32 : 16;
@@ -74,5 +103,19 @@ void chw32_silu(const float *input, int h, int w, int c, float *output, int thre
         const ptrdiff_t i = p * 32;
         _mm512_store_ps(output + i, silu_zmm(_mm512_load_ps(input + i)));
         _mm512_store_ps(output + i + 16, silu_zmm(_mm512_load_ps(input + i + 16)));
+    }
+}
+
+/* RGB is the external input. The output of the stem is directly CHW32. */
+void chw32_stem_rgb(const float *rgb,int h,int w,const float *weights,
+                   const float *scale,const float *shift,float *out,int threads) {
+    const int oh=(h+1)/2, ow=(w+1)/2, band=12;
+    const int tiles=(oh+band-1)/band;
+    #pragma omp parallel for schedule(static) num_threads(threads) if(threads>1)
+    for (int i=0;i<tiles;++i) {
+        const int first=i*band;
+        const int last=first+band<oh?first+band:oh;
+        fused_conv_3x3_strip_half_pass_chw32(rgb,h,w,weights,scale,shift,
+            out+(ptrdiff_t)first*ow*32,first,last,0,ow,2,true,true,3,3);
     }
 }

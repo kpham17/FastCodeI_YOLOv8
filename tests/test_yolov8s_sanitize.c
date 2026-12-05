@@ -15,7 +15,7 @@ static int visit(int layer, const float *data, int h, int c, void *state) {
 }
 
 int main(int argc,char **argv) {
-    if (argc!=5) return 2;
+    if (argc!=5 && argc!=6) return 2;
     int h=atoi(argv[2]), threads=atoi(argv[3]);
     unsigned flags=(unsigned)atoi(argv[4]);
     size_t pixels=(size_t)h*h;
@@ -27,7 +27,9 @@ int main(int argc,char **argv) {
         goto done;
     for (size_t i=0;i<pixels*3;++i) rgb[i]=(i%257)/256.0f;
     chw32_pack_rgb(rgb,h,h,packed);
-    if (y8_run(ctx,packed,threads,visit,&seen,NULL) || seen!=Y8_LAYERS) goto done;
+    const int status=argc==6 ? y8_run_rgb(ctx,rgb,threads,visit,&seen,NULL)
+                             : y8_run(ctx,packed,threads,visit,&seen,NULL);
+    if (status || seen!=Y8_LAYERS) goto done;
     for (int i=15;i<Y8_LAYERS;i+=3) if (!y8_feature(ctx,i)) goto done;
     ok=1;
 done:

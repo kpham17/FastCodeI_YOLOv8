@@ -210,3 +210,14 @@ $(Y8_BUILD)/test_sanitize.x: tests/test_yolov8s_sanitize.c $(Y8_SRC) $(Y8_HDR) |
 	        -fsanitize=address,undefined -Iinclude $< $(Y8_SRC) $(LDLIBS) -o $@
 .PHONY: yolov8s-sanitize
 yolov8s-sanitize: $(Y8_BUILD)/test_sanitize.x
+
+.PHONY: check-chw32-rgb check-chw32-rgb-sanitize
+check-chw32-rgb: $(CHW32_BUILD)/rgb.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $<
+$(CHW32_BUILD)/rgb.x: tests/test_chw32_rgb.c $(CHW32_BUILD)/libchw32.a
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) -Iinclude $^ $(LDLIBS) -o $@
+check-chw32-rgb-sanitize: | $(CHW32_BUILD)
+	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer $(OMPFLAGS) \
+	        -fsanitize=address,undefined -Iinclude tests/test_chw32_rgb.c kernels/chw32_conv.c \
+	        $(LDLIBS) -o $(CHW32_BUILD)/rgb_san.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/rgb_san.x

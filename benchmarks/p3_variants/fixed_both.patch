@@ -1,0 +1,38 @@
+--- a/include/fused_conv.h
++++ b/include/fused_conv.h
+@@ -608 +608,14 @@
+-        fused_conv_3x3_strip_half_pass_chw32(
++        if (ic_count == 16) {
++            fused_conv_3x3_strip_half_pass_chw32(
++            in_half_ptr, H, W, k_half_ptr, bn_scale_ob, bn_shift_ob,
++            out_ob_strip, oh_start, oh_end, ow_strip_start, ow_strip_end,
++            stride, is_first, is_last, 16
++        );
++        } else if (ic_count == 3) {
++            fused_conv_3x3_strip_half_pass_chw32(
++            in_half_ptr, H, W, k_half_ptr, bn_scale_ob, bn_shift_ob,
++            out_ob_strip, oh_start, oh_end, ow_strip_start, ow_strip_end,
++            stride, is_first, is_last, 3
++        );
++        } else {
++            fused_conv_3x3_strip_half_pass_chw32(
+@@ -612,0 +626 @@
++        }
+@@ -676 +690,14 @@
+-            fused_conv_3x3_strip_chw32(
++            if (stride == 1) {
++                fused_conv_3x3_strip_chw32(
++                input, H, W, input_C, k_ob_base, scale_ptr, shift_ptr,
++                out_ob_strip, oh_start, oh_end, ow_strip_start, ow_strip_end,
++                1
++            );
++            } else if (stride == 2) {
++                fused_conv_3x3_strip_chw32(
++                input, H, W, input_C, k_ob_base, scale_ptr, shift_ptr,
++                out_ob_strip, oh_start, oh_end, ow_strip_start, ow_strip_end,
++                2
++            );
++            } else {
++                fused_conv_3x3_strip_chw32(
+@@ -680,0 +708 @@
++            }

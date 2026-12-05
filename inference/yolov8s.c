@@ -404,7 +404,7 @@ static float *location(const y8_context *s,int id) {
     return s->arena+offset;
 }
 
-static void execute(const y8_context *s,const call *op,const float *rgb,int threads) {
+static void execute(const y8_context *s,const call *op,const float *rgb,int threads,int interleaved) {
     const int a=op->src[0];
     const float *src=a?location(s,a):rgb;
     float *dst=location(s,op->dst);
@@ -412,7 +412,10 @@ static void execute(const y8_context *s,const call *op,const float *rgb,int thre
     switch (op->kind) {
     case CONV: {
         const weights *w=&s->weights->conv[op->weight];
-        chw32_conv(src,t.h,t.h,t.c,w->packed,w->co,w->k,w->stride,w->scale,w->shift,dst,threads);
+        if (interleaved && !a)
+            chw32_stem_rgb(src,t.h,t.h,w->packed,w->scale,w->shift,dst,threads);
+        else
+            chw32_conv(src,t.h,t.h,t.c,w->packed,w->co,w->k,w->stride,w->scale,w->shift,dst,threads);
         break;
     }
     case ADD:
@@ -446,16 +449,16 @@ static int trace_layer(const y8_context *s,int layer,y8_trace trace,void *data) 
     return trace(layer,location(s,id),d.h,d.c,data);
 }
 
-int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
-           void *data,y8_profile *profile) {
+static int run(y8_context *s,const float *rgb,int threads,y8_trace trace,
+               void *data,y8_profile *profile,int interleaved) {
     if (!s) return -1;
     s->ready=0;
-    if (!rgb || (uintptr_t)rgb%64 || threads<1 || threads>8) return -1;
+    if (!rgb || (!interleaved && (uintptr_t)rgb%64) || threads<1 || threads>8) return -1;
     if (profile) memset(profile,0,sizeof(*profile));
     for (int i=0;i<s->num_calls;++i) {
         const call *op=&s->calls[i];
         double start=profile?ticks():0;
-        execute(s,op,rgb,threads);
+        execute(s,op,rgb,threads,interleaved);
         if (profile) {
             double ms=ticks()-start;
             profile->layer_ms[op->layer]+=ms;
@@ -469,6 +472,16 @@ int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
     }
     s->ready=1;
     return 0;
+}
+
+int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
+           void *data,y8_profile *profile) {
+    return run(s,rgb,threads,trace,data,profile,0);
+}
+
+int y8_run_rgb(y8_context *s,const float *rgb,int threads,y8_trace trace,
+               void *data,y8_profile *profile) {
+    return run(s,rgb,threads,trace,data,profile,1);
 }
 
 const float *y8_feature(const y8_context *s,int layer) {

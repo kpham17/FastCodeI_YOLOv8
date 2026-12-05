@@ -1,0 +1,100 @@
+--- a/include/chw32.h
++++ b/include/chw32.h
+@@ -21,0 +22,2 @@
++void chw32_stem_rgb(const float *rgb, int h, int w, const float *weights,
++                   const float *scale, const float *shift, float *out, int threads);
+--- a/include/fused_conv.h
++++ b/include/fused_conv.h
+@@ -415 +415 @@
+-    int y, int x, int stride, int ic_count, __m512 *lo, __m512 *hi
++    int y, int x, int stride, int ic_count, int input_pitch, __m512 *lo, __m512 *hi
+@@ -423 +423 @@
+-            const float *src = input + ((ptrdiff_t)iy * w + ix) * 32;
++            const float *src = input + ((ptrdiff_t)iy * w + ix) * input_pitch;
+@@ -445 +445 @@
+-    int ic_count
++    int ic_count, int input_pitch
+@@ -447 +447 @@
+-    const ptrdiff_t row_stride     = (ptrdiff_t)W * 32;
++    const ptrdiff_t row_stride     = (ptrdiff_t)W * input_pitch;
+@@ -451,5 +451,5 @@
+-    const int step1 = stride * 32;
+-    const int step2 = stride * 64;
+-    const int step3 = stride * 96;
+-    const int step4 = stride * 128;
+-    const int step5 = stride * 160;
++    const int step1 = stride * 1 * input_pitch;
++    const int step2 = stride * 2 * input_pitch;
++    const int step3 = stride * 3 * input_pitch;
++    const int step4 = stride * 4 * input_pitch;
++    const int step5 = stride * 5 * input_pitch;
+@@ -478 +478 @@
+-                                    oh, ow, stride, ic_count, &lo, &hi);
++                                    oh, ow, stride, ic_count, input_pitch, &lo, &hi);
+@@ -507,3 +507,3 @@
+-                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * 32;
+-
+-                    for (int kw = 0; kw < 3; ++kw, in_p_mid += 32) {
++                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * input_pitch;
++
++                    for (int kw = 0; kw < 3; ++kw, in_p_mid += input_pitch) {
+@@ -611 +611 @@
+-            stride, is_first, is_last, ic_count
++            stride, is_first, is_last, ic_count, 32
+--- a/include/yolov8s.h
++++ b/include/yolov8s.h
+@@ -43,0 +44,4 @@
++/* Direct RGB ingress accepts contiguous HWC FP32 and outputs CHW32 at layer 0. */
++int y8_run_rgb(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
++               void *trace_data, y8_profile *profile);
++
+--- a/kernels/chw32_conv.c
++++ b/kernels/chw32_conv.c
+@@ -78,0 +79,14 @@
++
++/* RGB is the external input. The output of the stem is directly CHW32. */
++void chw32_stem_rgb(const float *rgb,int h,int w,const float *weights,
++                   const float *scale,const float *shift,float *out,int threads) {
++    const int oh=(h+1)/2, ow=(w+1)/2, band=12;
++    const int tiles=(oh+band-1)/band;
++    #pragma omp parallel for schedule(static) num_threads(threads) if(threads>1)
++    for (int i=0;i<tiles;++i) {
++        const int first=i*band;
++        const int last=first+band<oh?first+band:oh;
++        fused_conv_3x3_strip_half_pass_chw32(rgb,h,w,weights,scale,shift,
++            out+(ptrdiff_t)first*ow*32,first,last,0,ow,2,true,true,3,3);
++    }
++}
+--- a/inference/yolov8s.c
++++ b/inference/yolov8s.c
+@@ -407 +407 @@
+-static void execute(const y8_context *s,const call *op,const float *rgb,int threads) {
++static void execute(const y8_context *s,const call *op,const float *rgb,int threads,int interleaved) {
+@@ -415 +415,4 @@
+-        chw32_conv(src,t.h,t.h,t.c,w->packed,w->co,w->k,w->stride,w->scale,w->shift,dst,threads);
++        if (interleaved && !a)
++            chw32_stem_rgb(src,t.h,t.h,w->packed,w->scale,w->shift,dst,threads);
++        else
++            chw32_conv(src,t.h,t.h,t.c,w->packed,w->co,w->k,w->stride,w->scale,w->shift,dst,threads);
+@@ -449,2 +452,2 @@
+-int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
+-           void *data,y8_profile *profile) {
++static int run(y8_context *s,const float *rgb,int threads,y8_trace trace,
++               void *data,y8_profile *profile,int interleaved) {
+@@ -453 +456 @@
+-    if (!rgb || (uintptr_t)rgb%64 || threads<1 || threads>8) return -1;
++    if (!rgb || (!interleaved && (uintptr_t)rgb%64) || threads<1 || threads>8) return -1;
+@@ -458 +461 @@
+-        execute(s,op,rgb,threads);
++        execute(s,op,rgb,threads,interleaved);
+@@ -473,0 +477,10 @@
++int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
++           void *data,y8_profile *profile) {
++    return run(s,rgb,threads,trace,data,profile,0);
++}
++
++int y8_run_rgb(y8_context *s,const float *rgb,int threads,y8_trace trace,
++               void *data,y8_profile *profile) {
++    return run(s,rgb,threads,trace,data,profile,1);
++}
++

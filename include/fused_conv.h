@@ -412,7 +412,7 @@ void fused_conv_1x1_kernel_chw32(
 
 static inline void conv_3x3_edge_chw32(
     const float *input, int h, int w, const float *weight,
-    int y, int x, int stride, int ic_count, __m512 *lo, __m512 *hi
+    int y, int x, int stride, int ic_count, int input_pitch, __m512 *lo, __m512 *hi
 ) {
     for (int ky = 0; ky < 3; ++ky) {
         const int iy = y * stride + ky - 1;
@@ -420,7 +420,7 @@ static inline void conv_3x3_edge_chw32(
         for (int kx = 0; kx < 3; ++kx) {
             const int ix = x * stride + kx - 1;
             if ((unsigned)ix >= (unsigned)w) continue;
-            const float *src = input + ((ptrdiff_t)iy * w + ix) * 32;
+            const float *src = input + ((ptrdiff_t)iy * w + ix) * input_pitch;
             const float *tap = weight + (ky * 3 + kx) * 512;
             for (int ic = 0; ic < ic_count; ++ic, tap += 32) {
                 const __m512 v = _mm512_set1_ps(src[ic]);
@@ -442,17 +442,17 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
     const int stride,
     const bool is_first_pass,
     const bool is_last_pass,
-    int ic_count
+    int ic_count, int input_pitch
 ) {
-    const ptrdiff_t row_stride     = (ptrdiff_t)W * 32;
+    const ptrdiff_t row_stride     = (ptrdiff_t)W * input_pitch;
     const ptrdiff_t out_row_stride = (ptrdiff_t)(((W - 1) / stride) + 1) * 32;
 
     // Compile-time constant float offsets for [in_p + disp32] 1-cycle simple AGUs
-    const int step1 = stride * 32;
-    const int step2 = stride * 64;
-    const int step3 = stride * 96;
-    const int step4 = stride * 128;
-    const int step5 = stride * 160;
+    const int step1 = stride * input_pitch;
+    const int step2 = stride * 2 * input_pitch;
+    const int step3 = stride * 3 * input_pitch;
+    const int step4 = stride * 4 * input_pitch;
+    const int step5 = stride * 5 * input_pitch;
 
     __m512 scale0, shift0, scale1, shift1;
     SiluConsts256 sc;
@@ -475,7 +475,7 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
                 __m512 lo = is_first_pass ? _mm512_setzero_ps() : _mm512_load_ps(out);
                 __m512 hi = is_first_pass ? _mm512_setzero_ps() : _mm512_load_ps(out + 16);
                 conv_3x3_edge_chw32(in_half_ptr, H, W, k_half_base,
-                                    oh, ow, stride, ic_count, &lo, &hi);
+                                    oh, ow, stride, ic_count, input_pitch, &lo, &hi);
                 if (is_last_pass && bn_scale_ob) {
                     avx256_silu_store32(_mm512_fmadd_ps(lo, scale0, shift0),
                                        _mm512_fmadd_ps(hi, scale1, shift1), sc, out);
@@ -504,9 +504,9 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
                 const int ih = oh * stride + kh - 1;
 
                 if ((unsigned)ih < (unsigned)H) {
-                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * 32;
+                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * input_pitch;
 
-                    for (int kw = 0; kw < 3; ++kw, in_p_mid += 32) {
+                    for (int kw = 0; kw < 3; ++kw, in_p_mid += input_pitch) {
                         const float* in_p = in_p_mid;
                         const float* k_ptr = k_half_base + (kh * 3 + kw) * 512;
                         const float* const k_ic_end = k_ptr + ic_count * 32;
@@ -608,7 +608,7 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_chw32(
         fused_conv_3x3_strip_half_pass_chw32(
             in_half_ptr, H, W, k_half_ptr, bn_scale_ob, bn_shift_ob,
             out_ob_strip, oh_start, oh_end, ow_strip_start, ow_strip_end,
-            stride, is_first, is_last, ic_count
+            stride, is_first, is_last, ic_count, 32
         );
 
     }
@@ -640,10 +640,8 @@ void fused_conv_3x3_kernel_chw32(
     // Strip zero owns the single left-edge pixel and a full interior strip.
     // Starting later strips at 1 mod 6 avoids losing a tile to edge handling.
     const int num_strips = out_W == 1 ? 1 : (out_W + w_strip - 2) / w_strip;
-    // Keep small grids balanced across cores without changing the serial tile.
-    const bool short_task_list = out_blocks * num_strips < 4 * num_threads;
-    const int row_tile = num_threads > 1 && (short_task_list || input_C == 3)
-                         ? 12 : out_H;
+    // Bound each worker's partial-output footprint. Keep the serial strip.
+    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : 8) : out_H;
     const int row_tiles = (out_H + row_tile - 1) / row_tile;
     const int tasks_per_block = num_strips * row_tiles;
     const int total_tasks = out_blocks * tasks_per_block;

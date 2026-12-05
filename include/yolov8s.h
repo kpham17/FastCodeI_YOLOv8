@@ -41,6 +41,12 @@ int y8_info(const y8_context *ctx, y8_buffer_info *info);
 int y8_run(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
            void *trace_data, y8_profile *profile);
 
+/* Direct RGB ingress accepts contiguous, normalized [H][W][3] FP32.
+ * The input is disjoint from the context, and layer 0 writes CHW32.
+ * Callback and feature pointer lifetimes match y8_run. */
+int y8_run_rgb(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
+               void *trace_data, y8_profile *profile);
+
 /* Layers 15, 18 and 21 live until the next invocation or context destruction.
  * After a failed or interrupted run, the implementation returns NULL. */
 const float *y8_feature(const y8_context *ctx, int layer);

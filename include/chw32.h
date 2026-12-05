@@ -19,6 +19,11 @@ typedef struct {
 } chw32_view;
 
 void chw32_pack_rgb(const float *rgb_hwc, int h, int w, float *output);
+/* Pack disjoint HWC RGB into a 64-byte-aligned CHW32 output. */
+void chw32_pack_rgb_omp(const float *rgb_hwc, int h, int w, float *output, int threads);
+/* 3-to-32 RGB stem using the existing packed 3x3 weights, stride two, pad one. */
+void chw32_stem_rgb(const float *rgb, int h, int w, const float *weights,
+                   const float *scale, const float *shift, float *out, int threads);
 void chw32_pack_weights(const float *oihw, int ci, int co, int k, float *packed);
 void chw32_prepare_bn(const float *mean, const float *variance, const float *gamma,
                       const float *beta, const float *conv_bias, float epsilon,

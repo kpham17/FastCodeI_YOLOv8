@@ -140,3 +140,6 @@ See the [interface and integration checklist](docs/chw32.md).
 Build the batch-1 FP32 backbone and neck with make yolov8s. The library returns
 three CHW32 feature tensors before the detection head.
 [Build, validation, and ece020 timings](docs/yolov8s_inference.md)
+
+For the direct RGB entry point, parallel RGB packing, and reproducible P3
+measurements, see the [P3 report](docs/YOLOV8S_P3_REPORT.md).

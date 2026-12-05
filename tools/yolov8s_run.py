@@ -53,6 +53,10 @@ def library(path):
         "y8_feature": (F32, [ct.c_void_p, ct.c_int]),
         "chw32_pack_rgb": (None, [F32, ct.c_int, ct.c_int, F32]),
     }
+    if hasattr(lib,"y8_run_rgb"):
+        bindings["y8_run_rgb"]=bindings["y8_run"]
+    if hasattr(lib,"chw32_pack_rgb_omp"):
+        bindings["chw32_pack_rgb_omp"]=(None,[F32,ct.c_int,ct.c_int,F32,ct.c_int])
     for name, (result, args) in bindings.items():
         f = getattr(lib, name)
         f.restype, f.argtypes = result, args
@@ -123,13 +127,16 @@ def image(size, path):
     return np.random.default_rng(2026).random((size,size,3),dtype=np.float32)
 
 
-def pack(lib, hwc):
+def pack(lib, hwc, threads=None):
     h, w, _ = hwc.shape
     storage = np.empty(h*w*32+16,np.float32)
     shift = (-storage.ctypes.data % 64)//4
     aligned = storage[shift:shift+h*w*32]
     start = milliseconds()
-    lib.chw32_pack_rgb(ptr(hwc),h,w,ptr(aligned))
+    if threads is not None and hasattr(lib,"chw32_pack_rgb_omp"):
+        lib.chw32_pack_rgb_omp(ptr(hwc),h,w,ptr(aligned),threads)
+    else:
+        lib.chw32_pack_rgb(ptr(hwc),h,w,ptr(aligned))
     return aligned,milliseconds()-start
 
 
@@ -152,8 +159,9 @@ def torch_forward(layers, value, callback=None):
     return tuple(saved[i] for i in FINAL)
 
 
-def invoke(lib, ctx, rgb, threads, trace=None, profile=None):
-    if lib.y8_run(ctx,rgb,threads,trace if trace is not None else TRACE(),None,profile):
+def invoke(lib, ctx, rgb, threads, trace=None, profile=None, direct=False):
+    runner=lib.y8_run_rgb if direct else lib.y8_run
+    if runner(ctx,rgb,threads,trace if trace is not None else TRACE(),None,profile):
         raise RuntimeError("CHW32 inference failed")
 
 
@@ -201,46 +209,50 @@ def validate(args,lib,hwc,rgb,w):
     checksums={}
     for flags in args.flags:
         with activation_arena(lib,w,args.size,flags) as (ctx,_,_):
-            for t in args.threads:
-                team_control(lib,t)
-                seen=[]
-                errors=[]
-                def compare(i,data,h,c,kind):
-                    nonlocal failed
-                    expected=(CHANNELS[i],args.size//DIVISORS[i],args.size//DIVISORS[i])
-                    if expected!=(c,h,h) or refs[i].shape!=expected:
-                        raise ValueError(f"layer {i} shape mismatch: {c,h,h}, expected {expected}")
-                    digest=hashlib.sha256(flattened(data,h,c)).digest()
-                    if checksums.setdefault((i,kind),digest)!=digest:
-                        raise ValueError(f"{kind} {i} differs across thread counts or fusions")
-                    m=metrics(data,h,c,refs[i])
-                    ok=(m["max_normalized"]<=1 and m["nrmse"]<=NRMSE and m["cosine"]>=COSINE)
-                    failed |= not ok
-                    rows.append(dict(size=args.size,threads=t,flags=flags,kind=kind,layer=i,
-                                     h=h,c=c,status="PASS" if ok else "FAIL",**m))
+            inputs = [("packed",rgb)]
+            if args.direct_rgb:
+                inputs.append(("rgb",ptr(hwc)))
+            for ingress,input_ptr in inputs:
+                for t in args.threads:
+                    team_control(lib,t)
+                    seen=[]
+                    errors=[]
+                    def compare(i,data,h,c,kind):
+                        nonlocal failed
+                        expected=(CHANNELS[i],args.size//DIVISORS[i],args.size//DIVISORS[i])
+                        if expected!=(c,h,h) or refs[i].shape!=expected:
+                            raise ValueError(f"layer {i} shape mismatch: {c,h,h}, expected {expected}")
+                        digest=hashlib.sha256(flattened(data,h,c)).digest()
+                        if checksums.setdefault((i,kind),digest)!=digest:
+                            raise ValueError(f"{kind} {i} differs across ingress, thread counts or fusions")
+                        m=metrics(data,h,c,refs[i])
+                        ok=(m["max_normalized"]<=1 and m["nrmse"]<=NRMSE and m["cosine"]>=COSINE)
+                        failed |= not ok
+                        rows.append(dict(size=args.size,threads=t,flags=flags,ingress=ingress,kind=kind,layer=i,
+                                         h=h,c=c,status="PASS" if ok else "FAIL",**m))
 
-                @TRACE
-                def trace(i,data,h,c,_):
+                    @TRACE
+                    def trace(i,data,h,c,_):
+                        try:
+                            compare(i,data,h,c,"layer")
+                            seen.append(i)
+                            return 0
+                        except Exception as exc:
+                            errors.append(exc)
+                            return 1
+
                     try:
-                        compare(i,data,h,c,"layer")
-                        seen.append(i)
-                        return 0
-                    except Exception as exc:
-                        errors.append(exc)
-                        return 1
-
-                try:
-                    invoke(lib,ctx,rgb,t,trace)
-                except RuntimeError:
-                    if errors:
-                        raise errors[0]
-                    raise
-                if seen!=list(range(22)):
-                    raise RuntimeError("missing or duplicated layer output")
-                for i in FINAL:
-                    compare(i,lib.y8_feature(ctx,i),args.size//DIVISORS[i],CHANNELS[i],"feature")
-                print(f"{args.size} threads={t} flags={flags}: full tensor checks complete",
-                      flush=True)
+                        invoke(lib,ctx,input_ptr,t,trace,direct=ingress=="rgb")
+                    except RuntimeError:
+                        if errors:
+                            raise errors[0]
+                        raise
+                    if seen!=list(range(22)):
+                        raise RuntimeError("missing or duplicated layer output")
+                    for i in FINAL:
+                        compare(i,lib.y8_feature(ctx,i),args.size//DIVISORS[i],CHANNELS[i],"feature")
+                    print(f"{args.size} threads={t} flags={flags} ingress={ingress}: full tensor checks complete",
+                          flush=True)
     write_csv(args.out/"correctness.csv",rows)
     if failed:
         worst=max(rows,key=lambda r:r["max_normalized"])
@@ -349,6 +361,8 @@ def main():
     p.add_argument("--threads",default="1")
     p.add_argument("--flags",default="15")
     p.add_argument("--image",type=Path)
+    p.add_argument("--direct-rgb",action="store_true",
+                   help="check both ingress paths, or use direct RGB in infer")
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--warmup",type=int,default=3)
     p.add_argument("--repeats",type=int,default=9)
@@ -363,6 +377,8 @@ def main():
         p.error("infer and bench use one thread count per invocation")
     if args.mode=="infer" and len(args.flags)!=1:
         p.error("infer uses one flags value")
+    if args.direct_rgb and args.mode=="bench":
+        p.error("use the P3 benchmark for direct RGB timing")
     if args.mode=="check" and not args.checkpoint:
         p.error("check requires --checkpoint")
     if args.repeats<2 or args.warmup<1:
@@ -377,8 +393,12 @@ def main():
     (args.out/"run.json").write_text(json.dumps(metadata,indent=2)+"\n")
     lib=library(args.library)
     hwc=image(args.size,args.image)
-    packed,pack_ms=pack(lib,hwc)
-    rgb=ptr(packed)
+    if args.mode=="infer" and args.direct_rgb:
+        rgb=ptr(hwc)
+        pack_ms=0
+    else:
+        packed,pack_ms=pack(lib,hwc,threads=args.threads[0])
+        rgb=ptr(packed)
     with load_weights(lib,args.weights) as (w,load_ms):
         if args.mode=="check":
             validate(args,lib,hwc,rgb,w)
@@ -386,7 +406,7 @@ def main():
             benchmark(args,lib,hwc,rgb,w,load_ms,pack_ms)
         else:
             with activation_arena(lib,w,args.size,args.flags[0]) as (ctx,_,_):
-                invoke(lib,ctx,rgb,args.threads[0])
+                invoke(lib,ctx,rgb,args.threads[0],direct=args.direct_rgb)
                 for name,i in zip(("P3","P4","P5"),FINAL):
                     np.save(args.out/f"{name}.npy",
                             flattened(lib.y8_feature(ctx,i),args.size//DIVISORS[i],CHANNELS[i]))
