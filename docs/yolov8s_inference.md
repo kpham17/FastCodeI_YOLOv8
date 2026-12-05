@@ -96,3 +96,24 @@ that its actual OpenMP workers run on distinct allowed CPUs. The profiler
 times layers, backbone/top-down/bottom-up blocks, and kernel categories
 separately from the latency samples. Empty OpenMP region time is a control
 measurement for startup and join overhead.
+
+Run the full verification and timing sweep this way. The output directory
+is created for that run.
+
+    Y8_PYTHON=python3.11 bash benchmarks/run_yolov8s.sh /scratch/y8-results \
+        yolov8s.pt /scratch/yolov8s.weights bus.jpg 7
+    python3 benchmarks/summarize_yolov8s.py /scratch/y8-results /scratch/y8-csv
+
+To check the fused PyTorch timing path and both OpenMP configurations on a
+representative eight-core configuration:
+
+    OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES=cores taskset -c 0,2,4,6,8,10,12,14 \
+        python tools/verify_yolov8s_reference.py --size 2048 --threads 8 \
+        --library build/yolov8s/libyolov8s.so --weights /scratch/yolov8s.weights \
+        --checkpoint yolov8s.pt --image bus.jpg --out /scratch/y8-fused-check.csv
+
+To repeat the memory-safety test:
+
+    make yolov8s-sanitize
+    OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES=cores taskset -c 0,2,4,6,8,10,12,14 \
+        build/yolov8s/test_sanitize.x /scratch/yolov8s.weights 2048 8 15

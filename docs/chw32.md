@@ -86,6 +86,6 @@ On ece020, run these targets from the repository.
   upsample, fused upsample/concat, and residual addition.
 - [x] Keep split as a zero-copy operation and use OpenMP for substantial work.
 - [x] Check the unique backbone and neck shapes at all requested input sizes.
-- [ ] Connect model weight import, layer dispatch, and activation lifetimes in
-  the future inference stage.
-- [ ] Validate real model activations and end-to-end outputs after integration.
+- [x] Connect model weight import, layer dispatch, and activation lifetimes.
+- [x] Validate pretrained model activations and all three output feature maps.
+  [YOLOv8s inference report](yolov8s_inference.md)

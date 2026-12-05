@@ -134,3 +134,9 @@ Materialized channel splitting is available through `chunk2_nhwc_f32` in `includ
 
 Build the FP32 CHW32 library with make chw32 and run make check-chw32 on ece020.
 See the [interface and integration checklist](docs/chw32.md).
+
+## Pretrained YOLOv8s inference
+
+Build the batch-1 FP32 backbone and neck with make yolov8s. The library returns
+three CHW32 feature tensors before the detection head.
+[Build, validation, and ece020 timings](docs/yolov8s_inference.md)

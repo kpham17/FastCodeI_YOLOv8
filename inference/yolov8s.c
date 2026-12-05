@@ -104,11 +104,14 @@ y8_weights *y8_load(const char *path) {
             goto fail;
         }
         if (!read_exact(f,raw,rk*sizeof(float)) || !read_exact(f,bn,bc*sizeof(float))) goto fail;
+        for (size_t k=0; k<rk; ++k) if (!isfinite(raw[k])) goto fail;
         for (size_t k=0; k<bc; ++k) if (!isfinite(bn[k])) goto fail;
         for (int k=0; k<w->co; ++k) if (!(bn[w->co+k]+eps>0)) goto fail;
         chw32_pack_weights(raw,w->ci,w->co,w->k,w->packed);
         chw32_prepare_bn(bn,bn+w->co,bn+2*w->co,bn+3*w->co,
                         d[4]?bn+4*w->co:NULL,eps,w->co,w->scale,w->shift);
+        for (int k=0; k<w->co; ++k)
+            if (!isfinite(w->scale[k]) || !isfinite(w->shift[k])) goto fail;
         free(raw); raw=NULL;
         free(bn); bn=NULL;
     }
