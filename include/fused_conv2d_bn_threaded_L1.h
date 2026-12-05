@@ -2,7 +2,109 @@
 #include <math.h>
 #include <omp.h>
 #include <stdbool.h>
+typedef struct {
+    __m256 neg_mask;
+    __m256 log2e;
+    __m256 ln2;
+    __m256 c1;
+    __m256 c2;
+    __m256 c3;
+    __m256 c4;
+    __m256 c5;
+} SiluConsts256;
 
+static inline __attribute__((always_inline)) SiluConsts256 init_silu_consts_256(void) {
+    SiluConsts256 sc;
+    sc.neg_mask = _mm256_set1_ps(-0.0f);
+    sc.log2e    = _mm256_set1_ps(1.4426950408889634f);
+    sc.ln2      = _mm256_set1_ps(0.6931471805599453f);
+    sc.c1       = _mm256_set1_ps(1.0f);
+    sc.c2       = _mm256_set1_ps(0.5f);
+    sc.c3       = _mm256_set1_ps(1.0f / 6.0f);
+    sc.c4       = _mm256_set1_ps(1.0f / 24.0f);
+    sc.c5       = _mm256_set1_ps(1.0f / 120.0f);
+    return sc;
+}
+
+static inline __attribute__((always_inline)) void avx2_taylor_silu_store_2zmm(
+    __m512 v0,
+    __m512 v1,
+    const SiluConsts256 sc,
+    float* __restrict__ dst0,
+    float* __restrict__ dst1
+) {
+    __m256 ymm0 = _mm512_castps512_ps256(v0);
+    __m256 ymm1 = _mm512_extractf32x8_ps(v0, 1);
+    __m256 ymm2 = _mm512_castps512_ps256(v1);
+    __m256 ymm3 = _mm512_extractf32x8_ps(v1, 1);
+
+    __m256 ymm8  = _mm256_xor_ps(ymm0, sc.neg_mask);
+    __m256 ymm9  = _mm256_xor_ps(ymm1, sc.neg_mask);
+    __m256 ymm10 = _mm256_xor_ps(ymm2, sc.neg_mask);
+    __m256 ymm11 = _mm256_xor_ps(ymm3, sc.neg_mask);
+
+    __m256 ymm12 = _mm256_mul_ps(ymm8,  sc.log2e);
+    __m256 ymm13 = _mm256_mul_ps(ymm9,  sc.log2e);
+    __m256 ymm14 = _mm256_mul_ps(ymm10, sc.log2e);
+    __m256 ymm15 = _mm256_mul_ps(ymm11, sc.log2e);
+
+    __m256 ymm4 = _mm256_castsi256_ps(_mm256_cvtps_epi32(ymm12));
+    __m256 ymm5 = _mm256_castsi256_ps(_mm256_cvtps_epi32(ymm13));
+    __m256 ymm6 = _mm256_castsi256_ps(_mm256_cvtps_epi32(ymm14));
+    __m256 ymm7 = _mm256_castsi256_ps(_mm256_cvtps_epi32(ymm15));
+
+    ymm12 = _mm256_cvtepi32_ps(_mm256_castps_si256(ymm4));
+    ymm13 = _mm256_cvtepi32_ps(_mm256_castps_si256(ymm5));
+    ymm14 = _mm256_cvtepi32_ps(_mm256_castps_si256(ymm6));
+    ymm15 = _mm256_cvtepi32_ps(_mm256_castps_si256(ymm7));
+
+    
+    const __m256i exp_bias = _mm256_castps_si256(sc.c1);
+    ymm4 = _mm256_castsi256_ps(_mm256_add_epi32(_mm256_slli_epi32(_mm256_castps_si256(ymm4), 23), exp_bias));
+    ymm5 = _mm256_castsi256_ps(_mm256_add_epi32(_mm256_slli_epi32(_mm256_castps_si256(ymm5), 23), exp_bias));
+    ymm6 = _mm256_castsi256_ps(_mm256_add_epi32(_mm256_slli_epi32(_mm256_castps_si256(ymm6), 23), exp_bias));
+    ymm7 = _mm256_castsi256_ps(_mm256_add_epi32(_mm256_slli_epi32(_mm256_castps_si256(ymm7), 23), exp_bias));
+
+    ymm8  = _mm256_fnmadd_ps(ymm12, sc.ln2, ymm8);
+    ymm9  = _mm256_fnmadd_ps(ymm13, sc.ln2, ymm9);
+    ymm10 = _mm256_fnmadd_ps(ymm14, sc.ln2, ymm10);
+    ymm11 = _mm256_fnmadd_ps(ymm15, sc.ln2, ymm11);
+
+    ymm12 = _mm256_fmadd_ps(ymm8,  sc.c5, sc.c4);
+    ymm13 = _mm256_fmadd_ps(ymm9,  sc.c5, sc.c4);
+    ymm14 = _mm256_fmadd_ps(ymm10, sc.c5, sc.c4);
+    ymm15 = _mm256_fmadd_ps(ymm11, sc.c5, sc.c4);
+
+    ymm12 = _mm256_fmadd_ps(ymm8,  ymm12, sc.c3);
+    ymm13 = _mm256_fmadd_ps(ymm9,  ymm13, sc.c3);
+    ymm14 = _mm256_fmadd_ps(ymm10, ymm14, sc.c3);
+    ymm15 = _mm256_fmadd_ps(ymm11, ymm15, sc.c3);
+
+    ymm12 = _mm256_fmadd_ps(ymm8,  ymm12, sc.c2);
+    ymm13 = _mm256_fmadd_ps(ymm9,  ymm13, sc.c2);
+    ymm14 = _mm256_fmadd_ps(ymm10, ymm14, sc.c2);
+    ymm15 = _mm256_fmadd_ps(ymm11, ymm15, sc.c2);
+
+    ymm12 = _mm256_fmadd_ps(ymm8,  ymm12, sc.c1);
+    ymm13 = _mm256_fmadd_ps(ymm9,  ymm13, sc.c1);
+    ymm14 = _mm256_fmadd_ps(ymm10, ymm14, sc.c1);
+    ymm15 = _mm256_fmadd_ps(ymm11, ymm15, sc.c1);
+
+    ymm12 = _mm256_fmadd_ps(ymm8,  ymm12, sc.c1);
+    ymm13 = _mm256_fmadd_ps(ymm9,  ymm13, sc.c1);
+    ymm14 = _mm256_fmadd_ps(ymm10, ymm14, sc.c1);
+    ymm15 = _mm256_fmadd_ps(ymm11, ymm15, sc.c1);
+
+    ymm12 = _mm256_rcp14_ps(_mm256_fmadd_ps(ymm12, ymm4, sc.c1));
+    ymm13 = _mm256_rcp14_ps(_mm256_fmadd_ps(ymm13, ymm5, sc.c1));
+    ymm14 = _mm256_rcp14_ps(_mm256_fmadd_ps(ymm14, ymm6, sc.c1));
+    ymm15 = _mm256_rcp14_ps(_mm256_fmadd_ps(ymm15, ymm7, sc.c1));
+
+    _mm256_store_ps(dst0,      _mm256_mul_ps(ymm0, ymm12));
+    _mm256_store_ps(dst0 + 8,  _mm256_mul_ps(ymm1, ymm13));
+    _mm256_store_ps(dst1,      _mm256_mul_ps(ymm2, ymm14));
+    _mm256_store_ps(dst1 + 8,  _mm256_mul_ps(ymm3, ymm15));
+}
 
 // ============================================================================
 // 1. POINTER-STEPPED FUSED 1x1 CONV + BATCHNORM (6x32, Simple [base+disp] AGUs)
