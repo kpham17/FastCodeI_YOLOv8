@@ -1,5 +1,6 @@
 #include "yolov8s.h"
 #include "yolov8s_blocks.h"
+#include "conv_internal.h"
 #include "fused_upconcat.h"
 #include "universal_concat.h"
 
@@ -180,7 +181,7 @@ int yolov8s_model_load(yolov8s_model **out, const char *manifest, const char *pa
             return status;
         }
         conv2d_spec spec = model->conv[i].spec;
-        model->bytes += (conv2d_packed_count(spec) + spec.output_channels) * sizeof(float);
+        model->bytes += conv_layer_param_count(spec) * sizeof(float);
     }
     *out = model;
     return MEMORY_OK;

@@ -59,10 +59,14 @@ payload bytes once. A removed materialization avoids both a write and a read.
 
 Build the libraries and tests on ece020 with the existing P0 compiler flags.
 Use the P0 `yolov8s.pt`, a local normalized-image fixture source such as
-Ultralytics `bus.jpg`, and the same idle logical CPU for all variants.
+Ultralytics `bus.jpg`, and the same idle logical CPU for all single-core runs.
+Prepared convolutions use OpenMP in both graph modes. Set `OMP_NUM_THREADS`
+to the number of cores available in the process affinity mask for multithreaded
+inference.
 
 ```sh
 make all kernels p1 CC=gcc
+export OMP_NUM_THREADS=1
 taskset -c "$cpu" make check-p0 check-memory check-chunk MEMORY_CPU="$cpu" CHUNK_CPU="$cpu"
 for side in 640 1024 2048; do
   taskset -c "$cpu" python tests/yolov8s_p1_reference.py \

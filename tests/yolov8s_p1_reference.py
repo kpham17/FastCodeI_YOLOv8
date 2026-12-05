@@ -208,12 +208,16 @@ def ensure_archive(model, checkpoint, destination):
     provenance = json.loads((destination / "provenance.json").read_text(encoding="utf-8"))
     if provenance.get("checkpoint_sha256") != CHECKPOINT_SHA256 or provenance.get("synthetic") is not False:
         raise ValueError(f"Existing archive {destination} lacks matching checkpoint provenance")
+    manifest = "params.tsv"
+    actual_manifest = (destination / manifest).read_text(encoding="ascii")
+    header = actual_manifest.partition("\n")[0]
+    archive_version = next((version for version, magic in p0.ARCHIVE_HEADERS.items() if magic == header), None)
+    if archive_version is None:
+        raise ValueError(f"Existing archive {destination} has unsupported header {header!r}")
     with TemporaryDirectory(prefix="yolov8s-p1-archive-") as directory:
         expected = Path(directory)
-        p0.write_archive(ops, model, checkpoint, expected)
-        manifest = "params.tsv"
-        if ((destination / manifest).read_text(encoding="ascii") !=
-                (expected / manifest).read_text(encoding="ascii") or
+        p0.write_archive(ops, model, checkpoint, expected, archive_version)
+        if (actual_manifest != (expected / manifest).read_text(encoding="ascii") or
                 _file_sha256(destination / "params.f32") != _file_sha256(expected / "params.f32")):
             raise ValueError(f"Existing archive {destination} differs from the P0 export of this checkpoint")
     return provenance

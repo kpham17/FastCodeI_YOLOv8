@@ -1,5 +1,6 @@
 #define FASTCODE_CONV2D_IMPLEMENTATION
 #include "conv2D_newest.h"
+#include "conv_internal.h"
 #include "memory_kernels_internal.h"
 
 static int valid_input_channels(int channels)
@@ -56,7 +57,7 @@ int conv2d_output_shape(conv2d_spec spec, int height, int width, conv2d_extent *
     return MEMORY_OK;
 }
 
-static int check_spans(const float *source, size_t source_count, size_t needed_source,
+int conv2d_check_spans(const float *source, size_t source_count, size_t needed_source,
                        const float *dest, size_t dest_count, size_t needed_dest,
                        size_t source_alignment)
 {
@@ -80,7 +81,7 @@ int conv2d_pack_chw16(int channels, int height, int width,
     size_t logical = tensor_count(height, width, channels);
     size_t physical = tensor_count(height, width, physical_c);
     if (!logical || !physical) return MEMORY_OVERFLOW;
-    int status = check_spans(chw, chw_count, logical, packed, packed_count, physical, sizeof(float));
+    int status = conv2d_check_spans(chw, chw_count, logical, packed, packed_count, physical, sizeof(float));
     if (status) return status;
     size_t spatial = logical / channels;
     for (int block = 0; block < physical_c; block += 16)
@@ -93,28 +94,40 @@ int conv2d_pack_chw16(int channels, int height, int width,
     return MEMORY_OK;
 }
 
-int conv2d_pack_oihw(conv2d_spec spec, const float *oihw, size_t oihw_count,
-                    float *packed, size_t packed_count)
+static int pack_oihw(conv2d_spec spec, const float *oihw, size_t oihw_count,
+                     float *packed, size_t packed_count, int output_block)
 {
     if (!valid_spec(spec)) return MEMORY_BAD_ARGUMENT;
     size_t required = conv2d_packed_count(spec);
     if (!required) return MEMORY_OVERFLOW;
     int physical_c = spec.input_channels == 3 ? 16 : spec.input_channels;
     size_t logical = required / physical_c * spec.input_channels;
-    int status = check_spans(oihw, oihw_count, logical, packed, packed_count, required, sizeof(float));
+    int status = conv2d_check_spans(oihw, oihw_count, logical, packed, packed_count, required, sizeof(float));
     if (status) return status;
     int taps = spec.kernel_size * spec.kernel_size;
-    for (int ob = 0; ob < spec.output_channels; ob += 16)
+    for (int ob = 0; ob < spec.output_channels; ob += output_block)
         for (int ib = 0; ib < physical_c; ib += 16)
             for (int tap = 0; tap < taps; ++tap)
                 for (int il = 0; il < 16; ++il)
-                    for (int ol = 0; ol < 16; ++ol) {
+                    for (int ol = 0; ol < output_block; ++ol) {
                         int ic = ib + il;
                         size_t oc = (size_t)ob + ol;
                         *packed++ = ic < spec.input_channels ?
                             oihw[(oc * spec.input_channels + ic) * taps + tap] : 0.0f;
                     }
     return MEMORY_OK;
+}
+
+int conv2d_pack_oihw(conv2d_spec spec, const float *oihw, size_t oihw_count,
+                    float *packed, size_t packed_count)
+{
+    return pack_oihw(spec, oihw, oihw_count, packed, packed_count, 16);
+}
+
+int conv2d_pack_paired_oihw(conv2d_spec spec, const float *oihw, size_t oihw_count,
+                            float *packed, size_t packed_count)
+{
+    return pack_oihw(spec, oihw, oihw_count, packed, packed_count, 32);
 }
 
 int conv2d_forward(conv2d_spec spec, int height, int width,
@@ -126,11 +139,11 @@ int conv2d_forward(conv2d_spec spec, int height, int width,
     int status = conv2d_output_shape(spec, height, width, &extent);
     if (status) return status;
     size_t required = conv2d_packed_count(spec);
-    status = check_spans(input, input_count, extent.input_count,
-                         output, output_count, extent.output_count, 64);
+    status = conv2d_check_spans(input, input_count, extent.input_count,
+                                output, output_count, extent.output_count, 64);
     if (status) return status;
-    status = check_spans(packed, packed_count, required,
-                         output, output_count, extent.output_count, 64);
+    status = conv2d_check_spans(packed, packed_count, required,
+                                output, output_count, extent.output_count, 64);
     if (status) return status;
     int physical_c = spec.input_channels == 3 ? 16 : spec.input_channels;
     if (spec.kernel_size == 1)

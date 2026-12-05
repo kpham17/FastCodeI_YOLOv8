@@ -27,9 +27,13 @@ tile and leave a two- or four-pixel tail. Cout must be divisible by 32.
   and writes the full output extent.
 - Zero-initialize `conv_layer`, then call `conv_layer_load` or
   `conv_layer_prepare`. A prepared layer owns its packed parameters.
-  `conv_layer_prepare` accepts separate bias and optional BN arrays. Passing
-  no BN is appropriate for an already-folded checkpoint. Forward adds the
-  prepared bias once and then applies identity or guarded AVX2 SiLU.
+  `conv_layer_prepare` accepts separate bias and optional BN arrays. Prepared
+  layers pack weights in 32-output-channel groups for the upstream AVX-512
+  kernel from `3e771a7`. The convolution applies the prepared per-channel scale
+  and shift in its final FMA epilogue, then runs identity or the existing SiLU.
+  Set `OMP_NUM_THREADS` to control the convolution's OpenMP team size. Use
+  `OMP_NUM_THREADS=1` for single-core runs, or build with `OMPFLAGS=` for
+  a serial build of the same kernel.
   `conv_layer_destroy` releases the owner and resets it. Return values are
   `memory_status` plus the two Conv-specific errors in the header.
 
@@ -76,14 +80,16 @@ written. Omitting `--library` only exports. `--synthetic` uses deterministic
 random weights with the installed YOLOv8s configuration. The tested
 environment used PyTorch 2.6.0+cpu and Ultralytics 8.4.12.
 
-- `params.tsv` starts with `fastcode-yolov8s-p0-v1`. Each subsequent row
-  gives the layer name, logical Cin, Cout, square kernel size, stride,
+- `params.tsv` starts with `fastcode-yolov8s-p0-v2` for new exports. Each
+  subsequent row gives the layer name, logical Cin, Cout, square kernel size, stride,
   padding, activation (0 identity, 1 SiLU), byte offset, and float count.
   Rows follow `include/yolov8s_p0_layers.def`.
 - `params.f32` contains little-endian FP32 OIHW weights followed by Cout
-  biases per row. BN is already folded. `provenance.json` records the
-  checkpoint SHA-256, model configuration through layer 21, BN epsilons,
-  and library versions.
+  shifts and Cout scales per row. Existing `fastcode-yolov8s-p0-v1` archives
+  supply folded weights and bias and run through the same kernel with unit scale.
+  Use `--archive-version 1` when exporting for legacy consumers.
+  `provenance.json` records the checkpoint SHA-256, model configuration through
+  layer 21, BN epsilons, and library versions.
 - The harness checks unique production convolution shapes against PyTorch
   using independent weights and then checks five prepared checkpoint layers
   per size. At 640 it captures their inputs from PyTorch eval mode. It
@@ -92,7 +98,7 @@ environment used PyTorch 2.6.0+cpu and Ultralytics 8.4.12.
   exclude reference magnitudes of `1e-5` or less.
 - The C suite covers independent double-accumulation references, indexed
   OIHW packing, zeroed stem lanes, incomplete and overlapping spans,
-  bounded writes to block views, folded versus unfused BN, SiLU boundaries,
+  bounded writes to block views, fused versus separate BN, SiLU boundaries,
   and actual YOLOv8s memory-kernel shapes. The PyTorch harness also checks
   malformed archives and all three successive maxpool stages.
 

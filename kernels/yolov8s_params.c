@@ -1,4 +1,4 @@
-#include "conv_layer.h"
+#include "conv_internal.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -65,14 +65,15 @@ int conv_layer_load(conv_layer *layer, const char *manifest_path,
     size_t total_bytes = 0, selected_offset = 0, selected_count = 0;
     conv2d_spec selected_spec = {0};
     conv_activation selected_activation = CONV_IDENTITY;
-    if (!read_line(manifest, line, sizeof(line)) || strcmp(line, "fastcode-yolov8s-p0-v1"))
-        goto done;
+    if (!read_line(manifest, line, sizeof(line))) goto done;
+    int has_scale = strcmp(line, "fastcode-yolov8s-p0-v2") == 0;
+    if (!has_scale && strcmp(line, "fastcode-yolov8s-p0-v1")) goto done;
     for (size_t i = 0; i < sizeof(expected_layers) / sizeof(expected_layers[0]); ++i) {
         const char *expected_name = expected_layers[i].name;
         conv2d_spec spec = expected_layers[i].spec;
         size_t channels = (size_t)spec.output_channels;
         size_t weights_per_channel = (size_t)spec.input_channels * spec.kernel_size * spec.kernel_size;
-        size_t count = channels * (weights_per_channel + 1);
+        size_t count = channels * (weights_per_channel + 1 + has_scale);
         size_t fields[8];
         if (!read_line(manifest, line, sizeof(line)) || !parse_line(line, expected_name, fields) ||
             fields[0] != (size_t)spec.input_channels || fields[1] != channels ||
@@ -105,9 +106,11 @@ int conv_layer_load(conv_layer *layer, const char *manifest_path,
     if (fread(values, sizeof(float), selected_count, parameters) != selected_count)
         goto done;
     size_t bias_count = (size_t)selected_spec.output_channels;
-    size_t weight_count = selected_count - bias_count;
-    status = conv_layer_prepare(layer, selected_spec, selected_activation,
-                                values, weight_count, values + weight_count, bias_count, NULL);
+    size_t weight_count = selected_count - bias_count * (1 + has_scale);
+    const float *shift = values + weight_count;
+    status = conv_layer_prepare_affine(layer, selected_spec, selected_activation,
+                                       values, weight_count, shift,
+                                       has_scale ? shift + bias_count : NULL, bias_count);
 done:
     free(values);
     if (parameters) fclose(parameters);

@@ -25,22 +25,25 @@ typedef struct {
 
 /* Start with a zero-initialized layer. On success it owns its packed
  * parameters and may be reused across callers. Do not copy an owning layer.
- * Parameters are copied from OIHW weights and optional bias. Pass NULL
- * for bn when there is no BN or when the checkpoint is already folded.
+ * OIHW weights are packed in 32-output-channel groups. Optional BN is
+ * prepared as a scale and shift applied in the convolution epilogue.
+ * Pass NULL for bn for a convolution without BN or an already-folded layer.
  * Counts are in floats. Failure leaves layer unchanged. */
 int conv_layer_prepare(conv_layer *layer, conv2d_spec spec, conv_activation activation,
                        const float *weights, size_t weights_count,
                        const float *bias, size_t bias_count, const conv_batchnorm *bn);
 
 /* Use conv2d_output_shape(layer->spec, ...) to size caller-owned CHW16
- * buffers. Both must be aligned to 64 bytes and disjoint. */
+ * buffers. Both must be aligned to 64 bytes and disjoint. OpenMP follows
+ * OMP_NUM_THREADS when enabled at build time. */
 int conv_layer_forward(const conv_layer *layer, int height, int width,
                        const float *input, size_t input_count, float *output, size_t output_count);
 void conv_layer_destroy(conv_layer *layer);
 
 /* Load a named layer from a complete YOLOv8s P0 manifest and FP32 file.
- * The manifest supplies folded OIHW weights and bias. Same ownership and
- * failure semantics as conv_layer_prepare. */
+ * V1 supplies folded OIHW weights and bias. V2 supplies OIHW weights and
+ * per-output-channel shift and scale. Same ownership and failure semantics
+ * as conv_layer_prepare. */
 int conv_layer_load(conv_layer *layer, const char *manifest_path,
                     const char *parameters_path, const char *name);
 

@@ -119,7 +119,40 @@ static int check_prepared(int with_bias, conv_activation activation)
     return violations != 0;
 }
 
+static int check_fused_batchnorm(void)
+{
+    const conv2d_spec spec = {16, 32, 1, 1};
+    const float a = 0x1.000002p+0f;
+    const float shift = -0x1.000006p+0f;
+    const float expected = fmaf(0x1.000004p+0f, a, shift);
+    float weights[32 * 16] = {0}, mean[32] = {0}, variance[32], gamma[32], beta[32];
+    _Alignas(64) float input[16 * 10], output[32 * 10];
+    for (int c = 0; c < 32; ++c) {
+        weights[c * 16] = a;
+        variance[c] = 1.0f;
+        gamma[c] = a;
+        beta[c] = shift;
+    }
+    for (int i = 0; i < 16 * 10; ++i) input[i] = a;
+
+    const conv_batchnorm bn = {mean, variance, gamma, beta, 0.0f, 32};
+    conv_layer layer = {0};
+    if (conv_layer_prepare(&layer, spec, CONV_IDENTITY, weights, 32 * 16, NULL, 0, &bn))
+        return 1;
+    int status = conv_layer_forward(&layer, 2, 5, input, 16 * 10, output, 32 * 10);
+    conv_layer_destroy(&layer);
+    if (status) return 1;
+    for (int i = 0; i < 32 * 10; ++i) {
+        if (output[i] != expected) {
+            fprintf(stderr, "Fused Conv+BN output[%d]: got %a, expected %a\n", i, output[i], expected);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
-    return check_silu() | check_prepared(0, CONV_IDENTITY) | check_prepared(1, CONV_SILU);
+    return check_silu() | check_prepared(0, CONV_IDENTITY) | check_prepared(1, CONV_SILU) |
+           check_fused_batchnorm();
 }

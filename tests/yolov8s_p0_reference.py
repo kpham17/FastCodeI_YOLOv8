@@ -26,6 +26,7 @@ LAYERS = {
 }
 FOCUSED = ("model.0", "model.4.cv1", "model.4.m.0.cv1", "model.9.cv2", "model.12.cv1")
 FLOAT_PTR = C.POINTER(C.c_float)
+ARCHIVE_HEADERS = {1: "fastcode-yolov8s-p0-v1", 2: "fastcode-yolov8s-p0-v2"}
 
 
 class Spec(C.Structure):
@@ -67,20 +68,20 @@ def get_layers(model, require_checkpoint):
     return ops
 
 
-def export(ops, model, checkpoint, destination):
+def export(ops, model, checkpoint, destination, archive_version=2):
     if destination.exists():
         raise FileExistsError(f"Export destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".p0-export-", dir=destination.parent) as staging:
         archive = Path(staging) / "archive"
         archive.mkdir()
-        provenance = write_archive(ops, model, checkpoint, archive)
+        provenance = write_archive(ops, model, checkpoint, archive, archive_version)
         archive.rename(destination)
     return provenance
 
 
-def write_archive(ops, model, checkpoint, destination):
-    manifest = ["fastcode-yolov8s-p0-v1"]
+def write_archive(ops, model, checkpoint, destination, archive_version=2):
+    manifest = [ARCHIVE_HEADERS[archive_version]]
     bn_epsilons = {}
     with (destination / "params.f32").open("wb") as binary:
         for name, (cin, cout, k, stride, _) in LAYERS.items():
@@ -89,19 +90,22 @@ def write_archive(ops, model, checkpoint, destination):
             bias = wrapper.conv.bias
             bias = torch.zeros(cout, dtype=torch.float32) if bias is None else bias.detach()
             bn = getattr(wrapper, "bn", None)
+            scale = torch.ones_like(bias)
             if bn is not None:
                 scale = bn.weight.detach() / torch.sqrt(bn.running_var + bn.eps)
-                weights = weights * scale.reshape(-1, 1, 1, 1)
                 bias = bn.bias.detach() + scale * (bias - bn.running_mean)
                 bn_epsilons[name] = bn.eps
-            if not torch.isfinite(weights).all() or not torch.isfinite(bias).all():
+            if archive_version == 1 and bn is not None:
+                weights = weights * scale.reshape(-1, 1, 1, 1)
+            values = (weights, bias, scale) if archive_version == 2 else (weights, bias)
+            if not all(torch.isfinite(value).all() for value in values):
                 raise ValueError(f"Nonfinite parameters in {name}")
             activation = int(isinstance(wrapper.act, nn.SiLU))
             fields = (name, cin, cout, k, stride, k // 2, activation,
-                      binary.tell(), weights.numel() + bias.numel())
+                      binary.tell(), sum(value.numel() for value in values))
             manifest.append("\t".join(map(str, fields)))
-            weights.contiguous().numpy().astype("<f4", copy=False).tofile(binary)
-            bias.contiguous().numpy().astype("<f4", copy=False).tofile(binary)
+            for value in values:
+                value.contiguous().numpy().astype("<f4", copy=False).tofile(binary)
     (destination / "params.tsv").write_text("\n".join(manifest) + "\n", encoding="ascii")
     sha256 = None
     if checkpoint:
@@ -111,6 +115,7 @@ def write_archive(ops, model, checkpoint, destination):
                 digest.update(block)
         sha256 = digest.hexdigest()
     provenance = {
+        "archive_version": archive_version,
         "checkpoint": checkpoint.name if checkpoint else None,
         "checkpoint_sha256": sha256,
         "synthetic": checkpoint is None,
@@ -319,6 +324,8 @@ def main():
     source.add_argument("--checkpoint", type=Path, help="Path to a trusted, local yolov8s.pt")
     source.add_argument("--synthetic", action="store_true", help="Use the installed YOLOv8s YAML and random parameters")
     parser.add_argument("--out", type=Path, required=True, help="New directory for the complete parameter archive")
+    parser.add_argument("--archive-version", type=int, choices=(1, 2), default=2,
+                        help="Use 1 for folded weights or 2 for fused BN (default)")
     parser.add_argument("--library", type=Path, help="Also compare with the given C shared library")
     parser.add_argument("--sizes", nargs="+", type=int, choices=(640, 1024, 2048), default=[640])
     parser.add_argument("--all-shapes", action="store_true", help="Check every unique production convolution shape")
@@ -334,7 +341,7 @@ def main():
     config = str(args.checkpoint.resolve()) if args.checkpoint else "yolov8s.yaml"
     model = YOLO(config).model.cpu().float().eval()
     ops = get_layers(model, args.checkpoint is not None)
-    provenance = export(ops, model, args.checkpoint, args.out)
+    provenance = export(ops, model, args.checkpoint, args.out, args.archive_version)
     print(json.dumps(provenance, sort_keys=True), flush=True)
     if args.library:
         verify(model, ops, get_library(args.library), args.out, args.sizes, args.all_shapes, args.small)

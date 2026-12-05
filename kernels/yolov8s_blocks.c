@@ -1,5 +1,6 @@
 #include "yolov8s_blocks.h"
 
+#include "conv_internal.h"
 #include "maxpool.h"
 #include "memory_kernels_internal.h"
 #include "residual_add.h"
@@ -65,10 +66,10 @@ static int check_buffers(const block_buffer buffers[3], const conv_layer *layers
         if (memory_overlap(buffers[i].data, bytes[i], layers, layers_bytes)) return MEMORY_OVERLAP;
     for (int j = 0; j < layer_count; ++j) {
         const conv_layer *layer = layers + j;
-        const size_t packed = conv2d_packed_count(layer->spec);
+        const size_t param_count = conv_layer_param_count(layer->spec);
         size_t params_bytes;
         if (!layer->params || (uintptr_t)layer->params % 64) return MEMORY_BAD_ARGUMENT;
-        if (!memory_span(layer->params, packed + layer->spec.output_channels, &params_bytes))
+        if (!param_count || !memory_span(layer->params, param_count, &params_bytes))
             return MEMORY_OVERFLOW;
         for (int i = 1; i < 3; ++i)
             if (memory_overlap(buffers[i].data, bytes[i], layer->params, params_bytes))

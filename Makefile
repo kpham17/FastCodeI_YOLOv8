@@ -1,6 +1,7 @@
 CC ?= gcc
 CFLAGS ?= -std=c11 -march=native -O3 -mavx2 -mfma -mavx512f -fno-fast-math -ffp-contract=off
 LDLIBS ?= -lm
+OMPFLAGS ?= -fopenmp
 PYTHON ?= python3
 TEST_BIN = test_correctness.x test_conv_strided.x benchmark.x
 KERNEL_LIB = kernels/libfastkernels.so
@@ -9,7 +10,8 @@ KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
 P0_BUILD = build/p0
 P0_AVX = kernels/conv2D_newest.c kernels/conv_layer.c kernels/silu.c kernels/yolov8s_params.c
 P0_HEADERS = include/conv2D_newest.h include/conv_layer.h include/silu.h include/silu_v2.h \
-	include/yolov8s_p0_layers.def include/memory_layout.h kernels/memory_kernels_internal.h
+	include/yolov8s_p0_layers.def include/memory_layout.h kernels/memory_kernels_internal.h \
+	include/fused_conv2d_bn_threaded_L1.h kernels/conv_internal.h
 P0_POOL = $(P0_BUILD)/test_p0_pool.x
 P0_MEMORY = $(P0_BUILD)/test_p0_memory.x
 P0_IMAGE ?= 640
@@ -22,7 +24,7 @@ P0_SANFLAGS ?= -std=c11 -O1 -g -march=native -mavx2 -mfma -mavx512f \
 all: $(TEST_BIN)
 
 test_correctness.x: tests/test_correctness.c $(P0_AVX) $(P0_HEADERS) $(KERNEL_SRC) $(KERNEL_HEADERS)
-	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(KERNEL_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(KERNEL_SRC) $(LDLIBS)
 
 test_conv_strided.x: tests/test_conv_strided.c kernels/conv2D_newest.c $(P0_HEADERS)
 	$(CC) $(CFLAGS) -Iinclude -o $@ $< kernels/conv2D_newest.c $(LDLIBS)
@@ -34,7 +36,7 @@ $(P0_POOL): tests/test_p0_pool.c $(KERNEL_SRC) $(KERNEL_HEADERS) | $(P0_BUILD)
 	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(KERNEL_SRC) $(LDLIBS)
 
 benchmark.x benchmark_conv_strided.x: tests/benchmark.c $(P0_AVX) $(P0_HEADERS)
-	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -Iinclude -o $@ $< $(P0_AVX) $(LDLIBS)
 
 benchmark-p0: benchmark.x
 	taskset -c $(P0_CPU) ./benchmark.x $(P0_IMAGE)
@@ -45,7 +47,7 @@ benchmark-strided: benchmark_conv_strided.x
 kernels: $(KERNEL_LIB)
 
 $(KERNEL_LIB): $(KERNEL_SRC) $(KERNEL_HEADERS) $(P0_AVX) $(P0_HEADERS)
-	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o $@ $(KERNEL_SRC) $(P0_AVX) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -Iinclude -fPIC -shared -o $@ $(KERNEL_SRC) $(P0_AVX) $(LDLIBS)
 
 benchmark-kernels: benchmark_batchnorm_maxpool.x
 	taskset -c $${KERNEL_CPU:-0} ./benchmark_batchnorm_maxpool.x $${KERNEL_CPU:-0}
@@ -81,7 +83,7 @@ check-p0: test_correctness.x test_conv_strided.x $(P0_POOL) $(P0_MEMORY)
 
 check-p0-sanitize: | $(P0_BUILD)
 	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_conv_strided.c kernels/conv2D_newest.c $(LDLIBS) -o $(P0_BUILD)/conv_san.x
-	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_correctness.c $(P0_AVX) $(KERNEL_SRC) $(LDLIBS) -o $(P0_BUILD)/layer_san.x
+	$(CC) $(P0_SANFLAGS) $(OMPFLAGS) -Iinclude tests/test_correctness.c $(P0_AVX) $(KERNEL_SRC) $(LDLIBS) -o $(P0_BUILD)/layer_san.x
 	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_p0_pool.c $(KERNEL_SRC) $(LDLIBS) -o $(P0_BUILD)/pool_san.x
 	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_p0_memory.c $(KERNEL_SRC) $(MEMORY_SRC) $(LDLIBS) -o $(P0_BUILD)/memory_san.x
 	./$(P0_BUILD)/conv_san.x
@@ -166,21 +168,21 @@ $(P1_BUILD):
 	mkdir -p $@
 
 $(P1_LIB): $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
-	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o $@ $(P1_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -Iinclude -fPIC -shared -o $@ $(P1_SRC) $(LDLIBS)
 
 $(P1_BLOCK_TEST): tests/test_yolov8s_blocks.c $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
-	$(CC) $(CFLAGS) -Iinclude -Ikernels -o $@ $< $(P1_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -Iinclude -Ikernels -o $@ $< $(P1_SRC) $(LDLIBS)
 
 $(P1_GRAPH_TEST): tests/test_yolov8s_graph.c $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
-	$(CC) $(CFLAGS) $(P1_ALLOC_CHECK) -Iinclude -o $@ $< $(P1_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) $(P1_ALLOC_CHECK) -Iinclude -o $@ $< $(P1_SRC) $(LDLIBS)
 
 check-p1: $(P1_BLOCK_TEST) $(P1_GRAPH_TEST)
 	./$(P1_BLOCK_TEST)
 	./$(P1_GRAPH_TEST) "$(P1_PARAMS)/params.tsv" "$(P1_PARAMS)/params.f32"
 
 check-p1-sanitize: | $(P1_BUILD)
-	$(CC) $(P0_SANFLAGS) -Iinclude -Ikernels tests/test_yolov8s_blocks.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/blocks_san.x
-	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_yolov8s_graph.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/graph_san.x
+	$(CC) $(P0_SANFLAGS) $(OMPFLAGS) -Iinclude -Ikernels tests/test_yolov8s_blocks.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/blocks_san.x
+	$(CC) $(P0_SANFLAGS) $(OMPFLAGS) -Iinclude tests/test_yolov8s_graph.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/graph_san.x
 	./$(P1_BUILD)/blocks_san.x
 	./$(P1_BUILD)/graph_san.x "$(P1_PARAMS)/params.tsv" "$(P1_PARAMS)/params.f32"
 
