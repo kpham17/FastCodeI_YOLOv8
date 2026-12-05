@@ -3,8 +3,8 @@
 P0 covers the FP32, batch-1 kernels needed by YOLOv8s backbone and neck layers
 0–21. The exporter and loader cover the 45 convolutions in those layers. C2f
 and SPPF graph composition and the Detect module are outside this implementation.
-See the [local verification report](YOLOV8S_P0_REPORT.md) for results and
-remaining hardware checks.
+See the [verification report](YOLOV8S_P0_REPORT.md) for local and ece020
+correctness and benchmark results.
 
 ## Prepared convolution
 
