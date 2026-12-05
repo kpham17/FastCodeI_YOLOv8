@@ -79,6 +79,7 @@ benchmark_conv_strided.x
 build/memory/
 build/p0/
 build/p1/
+build/p1-chw32*/
 
 # Materialized NHWC chunk builds
 test_chunk_nhwc.x

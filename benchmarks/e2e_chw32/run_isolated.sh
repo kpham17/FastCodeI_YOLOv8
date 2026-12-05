@@ -29,7 +29,7 @@ run() {
 run build-fma gcc -std=c11 -O3 -mavx512f -fopenmp -o build/p1-chw32/fma_peak.x benchmarks/e2e_exp/fma_peak.c
 for width in 16 32; do
     run "build-memory-$width" gcc -std=c11 -O3 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
-        -mtune=skylake-avx512 "-DFASTCODE_ACTIVATION_BLOCK=$width" -Iinclude -Itests -Ibenchmarks \
+        -mtune=skylake-avx512 -DMEMORY_BENCH_MATCHED "-DFASTCODE_ACTIVATION_BLOCK=$width" -Iinclude -Itests -Ibenchmarks \
         -o "build/p1-chw32/memory_bench_$width.x" benchmarks/bench_memory_kernels.c \
         kernels/universal_concat.c kernels/fused_upconcat.c kernels/residual_add.c -lm
 done

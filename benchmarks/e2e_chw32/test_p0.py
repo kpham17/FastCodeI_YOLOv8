@@ -11,7 +11,7 @@ import torch
 from torch.nn.functional import silu
 
 from yolov8s_p0_reference import ARCHIVE_HEADERS, FLOAT_PTR, LAYERS, Layer, get_layers
-from yolov8s_p1_reference import GRAPH_TOLERANCE, load_reference, make_input, reference_forward
+from yolov8s_p1_reference import load_reference, make_input, reference_forward
 
 SILU_TOLERANCE = (2e-6, 6e-7)
 FUSED_TOLERANCE = (3e-4, 2e-4)
