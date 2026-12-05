@@ -11,6 +11,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+int conv_layer_channel_block(void)
+{
+    return FASTCODE_ACTIVATION_BLOCK;
+}
+
 size_t conv_layer_param_count(conv2d_spec spec)
 {
     size_t packed_count = conv_layer_packed_count(spec);

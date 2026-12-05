@@ -33,9 +33,12 @@ int conv_layer_prepare(conv_layer *layer, conv2d_spec spec, conv_activation acti
                        const float *weights, size_t weights_count,
                        const float *bias, size_t bias_count, const conv_batchnorm *bn);
 
-/* Use conv2d_output_shape(layer->spec, ...) to size caller-owned CHW16
- * buffers. Both must be aligned to 64 bytes and disjoint. OpenMP follows
- * OMP_NUM_THREADS when enabled at build time. */
+/* The prepared layer uses the channel block width selected for the library.
+ * Size caller-owned buffers with this shape query. Use conv2d_pack_chw16
+ * or conv2d_pack_chw32 according to conv_layer_channel_block().
+ * Buffers are disjoint and 64-byte aligned. CHW32 prepares Conv+BN+SiLU. */
+int conv_layer_channel_block(void);
+int conv_layer_output_shape(conv2d_spec spec, int height, int width, conv2d_extent *out);
 int conv_layer_forward(const conv_layer *layer, int height, int width,
                        const float *input, size_t input_count, float *output, size_t output_count);
 void conv_layer_destroy(conv_layer *layer);

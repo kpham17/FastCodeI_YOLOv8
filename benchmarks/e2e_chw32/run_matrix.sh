@@ -55,6 +55,10 @@ for cores in ${E2E_CORES:-1 2 4 8}; do
             order=(pytorch chw32 chw16)
         fi
         for label in "${order[@]}"; do
+            case " ${E2E_MATRIX_LAYOUTS:-chw16 chw32 pytorch} " in
+                *" $label "*) ;;
+                *) continue ;;
+            esac
             if run "$label" "$side" "$cores" primary 5 && cv_check "$out/$label-$side-$cores-primary.json"; then
                 run "$label" "$side" "$cores" repeat 8
             fi

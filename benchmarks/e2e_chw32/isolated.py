@@ -5,9 +5,12 @@ import ctypes as C
 import os
 from pathlib import Path
 from statistics import median
+import sys
 from time import perf_counter_ns
 
 import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e_exp"))
 from latency import native_team, physical_team
 from yolov8s_p0_reference import FLOAT_PTR, Layer, aligned, check_status, span
 from yolov8s_p1_reference import C2F, DIRECT, SPPF, Native, _reference_layers, load_reference, make_input

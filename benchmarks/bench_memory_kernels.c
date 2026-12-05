@@ -154,18 +154,19 @@ int main(int argc,char **argv) {
         size_t image=(size_t[]){640,1024,2048}[im];
         for(size_t i=0;i<UC_SITE_COUNT;++i) {
             const uc_workload *x=&uc_workloads[i];fixture f={.kernel=0,.n=1,.h=image/x->scale,.w=image/x->scale,.k=x->count};
-            memcpy(f.channels,x->channels,sizeof(x->channels));snprintf(f.name,sizeof(f.name),"image%zu_site%d",image,x->site);run_case(&f);
+            for(size_t c=0;c<x->count;++c) f.channels[c]=2*x->channels[c];
+            snprintf(f.name,sizeof(f.name),"image%zu_site%d",image,x->site);run_case(&f);
         }
         for(int stage=0;stage<2;++stage) {
             fixture f={.kernel=1,.n=1,.stage=stage,.h=image/(stage?16:32),.w=image/(stage?16:32),.c=stage?128:256,.cs=stage?64:128};
             snprintf(f.name,sizeof(f.name),"image%zu_%c",image,'A'+stage);run_case(&f);
         }
         for(size_t level=2;level<=5;++level) for(int view=0;view<2;++view) for(int inplace=0;inplace<2;++inplace) {
-            fixture f={.kernel=2,.n=1,.h=image>>level,.w=image>>level,.c=(size_t)FASTCODE_ACTIVATION_BLOCK<<(level-2),.view=view,.inplace=inplace};
+            fixture f={.kernel=2,.n=1,.h=image>>level,.w=image>>level,.c=(size_t)32<<(level-2),.view=view,.inplace=inplace};
             snprintf(f.name,sizeof(f.name),"image%zu_P%zu_%s_%s",image,level,view?"view":"dense",inplace?"in":"out");run_case(&f);
         }
     }
-    fixture tiny={.kernel=0,.n=1,.h=8,.w=8,.k=2,.channels={FASTCODE_ACTIVATION_BLOCK,FASTCODE_ACTIVATION_BLOCK}};strcpy(tiny.name,"L1_tiny");run_case(&tiny);
+    fixture tiny={.kernel=0,.n=1,.h=8,.w=8,.k=2,.channels={32,32}};strcpy(tiny.name,"L1_tiny");run_case(&tiny);
     for(int stage=0;stage<2;++stage) {
         fixture f={.kernel=1,.stage=stage,.n=1,.h=stage?2:1,.w=stage?3:2,.c=stage?128:256,.cs=stage?64:128};
         snprintf(f.name,sizeof(f.name),"small_%c",'A'+stage);run_case(&f);
@@ -173,14 +174,14 @@ int main(int argc,char **argv) {
         f.h=3;f.w=7;snprintf(f.name,sizeof(f.name),"rectangle_%c",'A'+stage);run_case(&f);
     }
     for(int view=0;view<2;++view) for(int inplace=0;inplace<2;++inplace) {
-        fixture f={.kernel=2,.n=1,.h=8,.w=8,.c=FASTCODE_ACTIVATION_BLOCK,.view=view,.inplace=inplace};
+        fixture f={.kernel=2,.n=1,.h=8,.w=8,.c=32,.view=view,.inplace=inplace};
         snprintf(f.name,sizeof(f.name),"L1_%s_%s",view?"view":"dense",inplace?"in":"out");run_case(&f);
     }
-    fixture min_concat={.kernel=0,.n=1,.h=1,.w=8,.k=2,.channels={FASTCODE_ACTIVATION_BLOCK,FASTCODE_ACTIVATION_BLOCK}};
-    strcpy(min_concat.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_concat_4KiB":"L1_concat_2KiB");run_case(&min_concat);
-    fixture min_add={.kernel=2,.n=1,.h=1,.w=8,.c=FASTCODE_ACTIVATION_BLOCK};
-    strcpy(min_add.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_add_3072B":"L1_add_1536B");run_case(&min_add);
-    fixture min_up={.kernel=1,.n=1,.h=1,.w=1,.c=FASTCODE_ACTIVATION_BLOCK,.cs=FASTCODE_ACTIVATION_BLOCK};
-    strcpy(min_up.name,FASTCODE_ACTIVATION_BLOCK==32?"L1_fused_1664B":"L1_fused_832B");run_case(&min_up);
+    fixture min_concat={.kernel=0,.n=1,.h=1,.w=8,.k=2,.channels={32,32}};
+    strcpy(min_concat.name,"L1_concat_4KiB");run_case(&min_concat);
+    fixture min_add={.kernel=2,.n=1,.h=1,.w=8,.c=32};
+    strcpy(min_add.name,"L1_add_3072B");run_case(&min_add);
+    fixture min_up={.kernel=1,.n=1,.h=1,.w=1,.c=32,.cs=32};
+    strcpy(min_up.name,"L1_fused_1664B");run_case(&min_up);
     fprintf(stderr,"observable checksum %u\n",sink);return 0;
 }

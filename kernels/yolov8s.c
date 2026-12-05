@@ -167,7 +167,7 @@ static size_t layer_conv_count(layer_spec layer)
 
 int yolov8s_channel_block(void)
 {
-    return FASTCODE_ACTIVATION_BLOCK;
+    return conv_layer_channel_block();
 }
 
 int yolov8s_model_load(yolov8s_model **out, const char *manifest, const char *parameters)

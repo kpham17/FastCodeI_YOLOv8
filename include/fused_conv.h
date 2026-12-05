@@ -169,8 +169,6 @@ static inline __attribute__((always_inline)) void fused_conv1x1_tile_chw32(
     float* out = out_ob_strip;
     float* const out_main_end = out + (strip_len / 6) * 192; // 6 pixels * 32 floats
     const float* in_tile = in_tile_start;
-    const ptrdiff_t ib_span = (ptrdiff_t)ib_count * in_plane_stride;
-    const ptrdiff_t in_next_ib_step = in_plane_stride - 32;
 
     // 1. MAIN TILE LOOP: 6 pixels x 32 channels (single `out` pointer, 192 floats/iter)
     while (out < out_main_end) {
@@ -187,11 +185,11 @@ static inline __attribute__((always_inline)) void fused_conv1x1_tile_chw32(
         __m512 z5_0 = is_first_ib_block ? _mm512_setzero_ps() : _mm512_load_ps(out + 160);
         __m512 z5_1 = is_first_ib_block ? _mm512_setzero_ps() : _mm512_load_ps(out + 176);
 
-        const float* in_ib = in_tile;
-        const float* const in_ib_end = in_tile + ib_span;
         const float* k_ptr = k_ob_base;
 
-        while (in_ib < in_ib_end) {
+        // Count channel blocks without constructing an input pointer past the tensor.
+        for (int ib = 0; ib < ib_count; ++ib) {
+            const float* in_ib = in_tile + (ptrdiff_t)ib * in_plane_stride;
             const float* const k_ic_end = k_ptr + 1024; // 32 ic * 32 oc = 4 KB (1 L1 way)
             for (; k_ptr < k_ic_end; k_ptr += 32, in_ib += 1) {
                 __m512 w = _mm512_load_ps(k_ptr);
@@ -210,7 +208,6 @@ static inline __attribute__((always_inline)) void fused_conv1x1_tile_chw32(
                 z4_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_ib[128]), w, z4_1);
                 z5_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_ib[160]), w, z5_1);
             }
-            in_ib += in_next_ib_step;
         }
 
         if (is_last_ib_block) {
@@ -264,11 +261,11 @@ static inline __attribute__((always_inline)) void fused_conv1x1_tile_chw32(
         __m512 z3_0 = is_first_ib_block ? _mm512_setzero_ps() : _mm512_load_ps(out + 96);
         __m512 z3_1 = is_first_ib_block ? _mm512_setzero_ps() : _mm512_load_ps(out + 112);
 
-        const float* in_ib = in_tile;
-        const float* const in_ib_end = in_tile + ib_span;
         const float* k_ptr = k_ob_base;
 
-        while (in_ib < in_ib_end) {
+        // Count channel blocks without constructing an input pointer past the tensor.
+        for (int ib = 0; ib < ib_count; ++ib) {
+            const float* in_ib = in_tile + (ptrdiff_t)ib * in_plane_stride;
             const float* const k_ic_end = k_ptr + 1024;
             for (; k_ptr < k_ic_end; k_ptr += 32, in_ib += 1) {
                 __m512 w = _mm512_load_ps(k_ptr);
@@ -283,7 +280,6 @@ static inline __attribute__((always_inline)) void fused_conv1x1_tile_chw32(
                 z2_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_ib[64]), w, z2_1);
                 z3_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_ib[96]), w, z3_1);
             }
-            in_ib += in_next_ib_step;
         }
 
         if (is_last_ib_block) {
@@ -442,11 +438,9 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
         sc = init_silu_consts_256();
     }
 
-    float* out_row = out_ob_strip;
-
-    for (int oh = 0; oh < out_H; ++oh, out_row += out_row_stride) {
+    for (int oh = 0; oh < out_H; ++oh) {
         int ow = ow_strip_start;
-        float* out = out_row;
+        float* out = out_ob_strip + (ptrdiff_t)oh * out_row_stride;
 
         // 1. MAIN TILE LOOP: 6 pixels x 32 channels (single `out` AGU)
         for (; ow <= ow_strip_end - 6; ow += 6, out += 192) {
@@ -469,41 +463,44 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
                 const int ih = oh * stride + kh - 1;
 
                 if ((unsigned)ih < (unsigned)H) {
-                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * 32;
+                    const float* row = in_half_ptr + (ptrdiff_t)ih * row_stride;
 
-                    for (int kw = 0; kw < 3; ++kw, in_p_mid += 32) {
+                    for (int kw = 0; kw < 3; ++kw) {
+                        const int iw = ow * stride + kw - 1;
+                        // Anchor the left-border tap to the first valid pixel.
+                        const ptrdiff_t adjust = iw < 0 ? 32 : 0;
+                        const float* in_p_mid = row + ((ptrdiff_t)iw * 32 + adjust);
                         const float* in_p = in_p_mid;
                         const float* const k_ic_end = k_ptr + 512; // 16 ic * 32 oc = 2 KB
 
                         if (has_left_border) {
-                            const bool iw0_valid = (ow * stride + kw - 1) >= 0;
+                            const bool iw0_valid = iw >= 0;
                             const __mmask16 m0   = iw0_valid ? (__mmask16)0xFFFF : (__mmask16)0x0000;
-                            const float* in_p0   = iw0_valid ? in_p_mid : (in_p_mid + 32);
 
-                            for (; k_ptr < k_ic_end; k_ptr += 32, in_p += 1, in_p0 += 1) {
+                            for (; k_ptr < k_ic_end; k_ptr += 32, in_p += 1) {
                                 __m512 w0  = _mm512_load_ps(k_ptr);
                                 __m512 w1  = _mm512_load_ps(k_ptr + 16);
-                                __m512 in0 = _mm512_set1_ps(in_p0[0]);
+                                __m512 in0 = _mm512_set1_ps(in_p[0]);
                                 z0_0 = _mm512_mask3_fmadd_ps(in0, w0, z0_0, m0);
                                 z0_1 = _mm512_mask3_fmadd_ps(in0, w1, z0_1, m0);
 
-                                __m512 in1 = _mm512_set1_ps(in_p[step1]);
+                                __m512 in1 = _mm512_set1_ps(in_p[step1 - adjust]);
                                 z1_0 = _mm512_fmadd_ps(in1, w0, z1_0);
                                 z1_1 = _mm512_fmadd_ps(in1, w1, z1_1);
 
-                                __m512 in2 = _mm512_set1_ps(in_p[step2]);
+                                __m512 in2 = _mm512_set1_ps(in_p[step2 - adjust]);
                                 z2_0 = _mm512_fmadd_ps(in2, w0, z2_0);
                                 z2_1 = _mm512_fmadd_ps(in2, w1, z2_1);
 
-                                __m512 in3 = _mm512_set1_ps(in_p[step3]);
+                                __m512 in3 = _mm512_set1_ps(in_p[step3 - adjust]);
                                 z3_0 = _mm512_fmadd_ps(in3, w0, z3_0);
                                 z3_1 = _mm512_fmadd_ps(in3, w1, z3_1);
 
-                                __m512 in4 = _mm512_set1_ps(in_p[step4]);
+                                __m512 in4 = _mm512_set1_ps(in_p[step4 - adjust]);
                                 z4_0 = _mm512_fmadd_ps(in4, w0, z4_0);
                                 z4_1 = _mm512_fmadd_ps(in4, w1, z4_1);
 
-                                __m512 in5 = _mm512_set1_ps(in_p[step5]);
+                                __m512 in5 = _mm512_set1_ps(in_p[step5 - adjust]);
                                 z5_0 = _mm512_fmadd_ps(in5, w0, z5_0);
                                 z5_1 = _mm512_fmadd_ps(in5, w1, z5_1);
                             }
@@ -596,10 +593,12 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
                 const int ih = oh * stride + kh - 1;
 
                 if ((unsigned)ih < (unsigned)H) {
-                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * 32;
+                    const float* row = in_half_ptr + (ptrdiff_t)ih * row_stride;
 
-                    for (int kw = 0; kw < 3; ++kw, in_p_mid += 32) {
-                        const bool iw3_valid = (ow * stride + kw - 1 + 3 * stride) < W;
+                    for (int kw = 0; kw < 3; ++kw) {
+                        const int iw = ow * stride + kw - 1;
+                        const float* in_p_mid = row + (ptrdiff_t)iw * 32;
+                        const bool iw3_valid = (iw + 3 * stride) < W;
                         const __mmask16 m3   = iw3_valid ? (__mmask16)0xFFFF : (__mmask16)0x0000;
                         const float* in_p    = in_p_mid;
                         const float* in_p3   = iw3_valid ? (in_p_mid + step3) : in_p_mid;
@@ -666,10 +665,12 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_half_pass
                 const int ih = oh * stride + kh - 1;
 
                 if ((unsigned)ih < (unsigned)H) {
-                    const float* in_p_mid = in_half_ptr + (ptrdiff_t)ih * row_stride + (ptrdiff_t)(ow * stride - 1) * 32;
+                    const float* row = in_half_ptr + (ptrdiff_t)ih * row_stride;
 
-                    for (int kw = 0; kw < 3; ++kw, in_p_mid += 32) {
-                        const bool iw1_valid = (ow * stride + kw - 1 + stride) < W;
+                    for (int kw = 0; kw < 3; ++kw) {
+                        const int iw = ow * stride + kw - 1;
+                        const float* in_p_mid = row + (ptrdiff_t)iw * 32;
+                        const bool iw1_valid = (iw + stride) < W;
                         const __mmask16 m1   = iw1_valid ? (__mmask16)0xFFFF : (__mmask16)0x0000;
                         const float* in_p    = in_p_mid;
                         const float* in_p1   = iw1_valid ? (in_p_mid + step1) : in_p_mid;
