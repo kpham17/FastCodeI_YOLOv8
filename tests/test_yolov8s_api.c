@@ -9,7 +9,7 @@ int main(int argc, char **argv) {
     if (y8_load("/nonexistent-yolov8s-weights") || errno != ENOENT) return 1;
     y8_weights *weights = y8_load(argv[1]);
     if (!weights) return 1;
-    if (y8_create(weights, 641, 0) || y8_create(weights, 2048, 8)) return 1;
+    if (y8_create(weights, 641, 0) || y8_create(weights, 2048, 16)) return 1;
     y8_context *ctx = y8_create(weights, 640, 0);
     y8_buffer_info info;
     if (!ctx || y8_info(ctx, &info) || !info.arena_bytes || !info.conv_flops ||

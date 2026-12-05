@@ -1,10 +1,12 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "yolov8s.h"
 #include "chw32.h"
 
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <omp.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +42,7 @@ struct y8_context {
     call calls[MAX_OPS];
     int layers[Y8_LAYERS];
     int num_tensors, num_calls, num_weights, error, ready;
+    unsigned flags;
     float *arena;
     y8_buffer_info info;
 };
@@ -193,27 +196,38 @@ static int concat(y8_context *s,const int src[],int n) {
 
 static int c2f(y8_context *s,int src,int c,int n,int skip) {
     int hidden=c/2, parts[MAX_INPUTS];
-    int stem=conv(s,src,c,1,1);
+    int group=0, stem;
+    if (s->flags & Y8_DIRECT_C2F) {
+        group=root(s,s->tensors[src].h,(2+n)*hidden);
+        stem=conv_to(s,src,view(s,group,0,c),c,1,1);
+        s->info.avoided_copy_bytes+=2*s->tensors[group].count*sizeof(float);
+    } else stem=conv(s,src,c,1,1);
     parts[0]=view(s,stem,0,hidden);
     parts[1]=view(s,stem,hidden,hidden);
     for (int j=0;j<n;++j) {
         int in=parts[1+j];
         int tmp=conv(s,in,hidden,3,1);
-        int out=conv(s,tmp,hidden,3,1);
+        int out=group ? conv_to(s,tmp,view(s,group,(2+j)*hidden,hidden),hidden,3,1)
+                      : conv(s,tmp,hidden,3,1);
         if (skip) emit(s,ADD,out,(int[]){out,in},2,-1);
         parts[2+j]=out;
     }
-    return conv(s,concat(s,parts,2+n),c,1,1);
+    return conv(s,group?group:concat(s,parts,2+n),c,1,1);
 }
 
 static int sppf(y8_context *s,int src) {
     int parts[4], h=s->tensors[src].h;
-    parts[0]=conv(s,src,256,1,1);
+    int group=0;
+    if (s->flags & Y8_DIRECT_SPPF) {
+        group=root(s,h,1024);
+        parts[0]=conv_to(s,src,view(s,group,0,256),256,1,1);
+        s->info.avoided_copy_bytes+=2*s->tensors[group].count*sizeof(float);
+    } else parts[0]=conv(s,src,256,1,1);
     for (int j=1;j<4;++j) {
-        parts[j]=root(s,h,256);
+        parts[j]=group?view(s,group,256*j,256):root(s,h,256);
         emit(s,POOL,parts[j],&parts[j-1],1,-1);
     }
-    return conv(s,concat(s,parts,4),512,1,1);
+    return conv(s,group?group:concat(s,parts,4),512,1,1);
 }
 
 static int upsample(y8_context *s,int src) {
@@ -221,6 +235,32 @@ static int upsample(y8_context *s,int src) {
     int dst=root(s,2*a.h,a.c);
     emit(s,UP,dst,&src,1,-1);
     return dst;
+}
+
+static int top_join(y8_context *s,int src,int skip,int *upsampled) {
+    if (!(s->flags & Y8_FUSED_TOP_JOIN)) return concat(s,(int[]){src,skip},2);
+    int c=s->tensors[src].c, h=s->tensors[skip].h;
+    int group=root(s,h,c+s->tensors[skip].c);
+    *upsampled=view(s,group,0,c);
+    s->info.avoided_copy_bytes+=2*s->tensors[*upsampled].count*sizeof(float);
+    emit(s,UPCAT,group,(int[]){src,skip},2,-1);
+    return group;
+}
+
+static int bottom_producer(y8_context *s,int src,int c,int skip) {
+    if (!(s->flags & Y8_DIRECT_BOTTOM_JOIN)) return conv(s,src,c,3,2);
+    int group=root(s,s->tensors[skip].h,c+s->tensors[skip].c);
+    int first=view(s,group,0,c);
+    s->info.avoided_copy_bytes+=2*s->tensors[first].count*sizeof(float);
+    return conv_to(s,src,first,c,3,2);
+}
+
+static int bottom_join(y8_context *s,int first,int skip) {
+    if (!(s->flags & Y8_DIRECT_BOTTOM_JOIN)) return concat(s,(int[]){first,skip},2);
+    int group=s->tensors[first].owner;
+    int tail=view(s,group,s->tensors[first].c,s->tensors[skip].c);
+    emit(s,CONCAT,tail,&skip,1,-1);
+    return group;
 }
 
 static void graph(y8_context *s,int side) {
@@ -240,16 +280,19 @@ static void graph(y8_context *s,int side) {
         case 7: out=conv(s,a,512,3,2); break;
         case 8: out=c2f(s,a,512,1,1); break;
         case 9: out=sppf(s,a); break;
-        case 10: case 13: out=upsample(s,a); break;
-        case 11: out=concat(s,(int[]){a,l[6]},2); break;
+        case 10: case 13:
+            if (s->flags & Y8_FUSED_TOP_JOIN) { l[i]=a; continue; }
+            out=upsample(s,a);
+            break;
+        case 11: out=top_join(s,a,l[6],&l[10]); break;
         case 12: out=c2f(s,a,256,1,0); break;
-        case 14: out=concat(s,(int[]){a,l[4]},2); break;
+        case 14: out=top_join(s,a,l[4],&l[13]); break;
         case 15: out=c2f(s,a,128,1,0); break;
-        case 16: out=conv(s,a,128,3,2); break;
-        case 17: out=concat(s,(int[]){a,l[12]},2); break;
+        case 16: out=bottom_producer(s,a,128,l[12]); break;
+        case 17: out=bottom_join(s,a,l[12]); break;
         case 18: out=c2f(s,a,256,1,0); break;
-        case 19: out=conv(s,a,256,3,2); break;
-        case 20: out=concat(s,(int[]){a,l[9]},2); break;
+        case 19: out=bottom_producer(s,a,256,l[9]); break;
+        case 20: out=bottom_join(s,a,l[9]); break;
         default: out=c2f(s,a,512,1,0); break;
         }
         if (s->error) return;
@@ -294,13 +337,14 @@ static size_t place(y8_context *s) {
 }
 
 y8_context *y8_create(const y8_weights *w,int side,unsigned flags) {
-    if (!w || side<32 || side>2048 || side%32 || flags) {
+    if (!w || side<32 || side>2048 || side%32 || flags>15) {
         errno=EINVAL;
         return NULL;
     }
     y8_context *s=calloc(1,sizeof(*s));
     if (!s) return NULL;
     s->weights=w;
+    s->flags=flags;
     graph(s,side);
     if (s->error || s->num_weights!=w->count) {
         free(s);
@@ -371,6 +415,12 @@ static double ticks(void) {
     return 1000.0*t.tv_sec + t.tv_nsec*1e-6;
 }
 
+static int trace_layer(const y8_context *s,int layer,y8_trace trace,void *data) {
+    int id=s->layers[layer];
+    tensor d=s->tensors[id];
+    return trace(layer,location(s,id),d.h,d.c,data);
+}
+
 int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
            void *data,y8_profile *profile) {
     if (!s) return -1;
@@ -388,9 +438,8 @@ int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
             ++profile->calls[op->kind];
         }
         if (trace && op->last_in_layer) {
-            int id=s->layers[op->layer];
-            tensor d=s->tensors[id];
-            if (trace(op->layer,location(s,id),d.h,d.c,data)) return -1;
+            if (op->kind==UPCAT && trace_layer(s,op->layer-1,trace,data)) return -1;
+            if (trace_layer(s,op->layer,trace,data)) return -1;
         }
     }
     s->ready=1;
@@ -400,4 +449,24 @@ int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
 const float *y8_feature(const y8_context *s,int layer) {
     if (!s || !s->ready || (layer!=15 && layer!=18 && layer!=21)) return NULL;
     return location(s,s->layers[layer]);
+}
+
+int y8_openmp_control(int threads,int repeats,int cpus[8],double *us) {
+    if (threads<1 || threads>8 || repeats<=0 || !cpus || !us) return -1;
+    int count=0;
+    #pragma omp parallel num_threads(threads)
+    {
+        int id=omp_get_thread_num();
+        cpus[id]=sched_getcpu();
+        if (!id) count=omp_get_num_threads();
+    }
+    double start=ticks();
+    for (int i=0;i<repeats;++i) {
+        #pragma omp parallel num_threads(threads)
+        {
+            __asm__ volatile("" ::: "memory");
+        }
+    }
+    *us=(ticks()-start)*1000/repeats;
+    return count;
 }

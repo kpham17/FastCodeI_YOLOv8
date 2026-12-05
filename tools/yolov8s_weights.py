@@ -92,7 +92,8 @@ def export(model, output):
 
 
 def checkpoint_sha(path):
-    return hashlib.file_digest(Path(path).open("rb"), "sha256").hexdigest()
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
 
 
 if __name__ == "__main__":

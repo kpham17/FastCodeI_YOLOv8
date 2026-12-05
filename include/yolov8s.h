@@ -7,6 +7,9 @@ extern "C" {
 #endif
 
 enum { Y8_LAYERS = 22, Y8_KERNELS = 6 };
+enum y8_fusion {
+    Y8_DIRECT_C2F = 1, Y8_DIRECT_SPPF = 2, Y8_FUSED_TOP_JOIN = 4, Y8_DIRECT_BOTTOM_JOIN = 8
+};
 typedef struct y8_weights y8_weights;
 typedef struct y8_context y8_context;
 typedef int (*y8_trace)(int layer, const float *chw32, int side, int channels, void *data);
@@ -36,6 +39,9 @@ int y8_run(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
 /* Layers 15, 18 and 21 live until the next invocation or context destruction.
  * After a failed or interrupted run, the implementation returns NULL. */
 const float *y8_feature(const y8_context *ctx, int layer);
+
+/* Benchmark control. Report worker CPU IDs and average empty-region time. */
+int y8_openmp_control(int threads, int repeats, int cpus[8], double *us);
 
 #ifdef __cplusplus
 }

@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import ctypes as ct
+import hashlib
 import csv
 import json
 import os
@@ -22,8 +23,8 @@ FINAL = (15, 18, 21)
 KERNEL_NAMES = ("conv_bn_silu", "add", "concat", "maxpool", "upsample", "upconcat")
 F32 = ct.POINTER(ct.c_float)
 TRACE = ct.CFUNCTYPE(ct.c_int, ct.c_int, F32, ct.c_int, ct.c_int, ct.c_void_p)
-ATOL, RTOL = 0.015, 0.005
-NRMSE, COSINE = 0.002, 0.99999
+ATOL, RTOL = 0.005, 0.001
+NRMSE, COSINE = 0.0005, 0.9999998
 
 
 class BufferInfo(ct.Structure):
@@ -55,7 +56,28 @@ def library(path):
     for name, (result, args) in bindings.items():
         f = getattr(lib, name)
         f.restype, f.argtypes = result, args
+    if hasattr(lib,"y8_openmp_control"):
+        lib.y8_openmp_control.argtypes = [ct.c_int,ct.c_int,
+                                         ct.POINTER(ct.c_int),ct.POINTER(ct.c_double)]
+        lib.y8_openmp_control.restype = ct.c_int
+        # Initialize the C OpenMP places while the inherited mask is complete.
+        lib.y8_openmp_control(1,1,(ct.c_int*8)(),ct.byref(ct.c_double()))
     return lib
+
+
+def team_control(lib,t):
+    if not hasattr(lib,"y8_openmp_control"):
+        return "", ""
+    # A previously loaded OpenMP runtime can leave the calling thread unbound.
+    # Keep the master on its first place before checking the worker placement.
+    os.sched_setaffinity(0,{min(LAUNCH_CPUS)})
+    cpus, us = (ct.c_int*8)(), ct.c_double()
+    count=lib.y8_openmp_control(t,400,cpus,ct.byref(us))
+    observed=set(cpus[:max(0,count)])
+    if count!=t or len(observed)!=t or not observed<=LAUNCH_CPUS:
+        raise RuntimeError(f"unexpected OpenMP placement: expected {t} distinct CPUs "
+                           f"in {sorted(LAUNCH_CPUS)}, got {list(cpus[:max(count,0)])}")
+    return ",".join(map(str,cpus[:t])),us.value
 
 
 def milliseconds():
@@ -176,9 +198,11 @@ def validate(args,lib,hwc,rgb,w):
                       lambda i,z: refs.update({i:z[0].numpy()}))
     rows=[]
     failed=False
+    checksums={}
     for flags in args.flags:
         with activation_arena(lib,w,args.size,flags) as (ctx,_,_):
             for t in args.threads:
+                team_control(lib,t)
                 seen=[]
                 errors=[]
                 def compare(i,data,h,c,kind):
@@ -186,6 +210,9 @@ def validate(args,lib,hwc,rgb,w):
                     expected=(CHANNELS[i],args.size//DIVISORS[i],args.size//DIVISORS[i])
                     if expected!=(c,h,h) or refs[i].shape!=expected:
                         raise ValueError(f"layer {i} shape mismatch: {c,h,h}, expected {expected}")
+                    digest=hashlib.sha256(flattened(data,h,c)).digest()
+                    if checksums.setdefault((i,kind),digest)!=digest:
+                        raise ValueError(f"{kind} {i} differs across thread counts or fusions")
                     m=metrics(data,h,c,refs[i])
                     ok=(m["max_normalized"]<=1 and m["nrmse"]<=NRMSE and m["cosine"]>=COSINE)
                     failed |= not ok
@@ -242,8 +269,8 @@ def benchmark(args,lib,hwc,rgb,w,load_ms,pack_ms):
     torch.set_num_threads(t)
     torch.set_num_interop_threads(1)
     functions={}
-    timings={}
     measures={}
+    worker_cpus,team_us=team_control(lib,t)
     with ExitStack() as stack:
         for flags in args.flags:
             ctx,info,arena_ms=stack.enter_context(activation_arena(lib,w,args.size,flags))
@@ -258,6 +285,9 @@ def benchmark(args,lib,hwc,rgb,w,load_ms,pack_ms):
             start=milliseconds()
             model.fuse(verbose=False).to(memory_format=torch.channels_last)
             layers=tuple(model.model[:22])
+            if any(type(m).__name__=="Conv" and hasattr(m,"bn")
+                   for layer in layers for m in layer.modules()):
+                raise RuntimeError("PyTorch CPU timing requires fused BatchNorm")
             x=torch_input(hwc)
             torch_prepare_ms=milliseconds()-start
             functions["pytorch"]=lambda: torch_forward(layers,x)
@@ -279,6 +309,10 @@ def benchmark(args,lib,hwc,rgb,w,load_ms,pack_ms):
                 for i,v in enumerate(p.layer_ms):
                     profile_rows.append(dict(mode=name,trial=trial,kind="layer",name=i,
                                              ms=v,share_pct=100*v/total,calls=""))
+                for label,a,b in (("backbone",0,10),("top_down",10,16),("bottom_up",16,22)):
+                    v=sum(p.layer_ms[a:b])
+                    profile_rows.append(dict(mode=name,trial=trial,kind="block",name=label,
+                                             ms=v,share_pct=100*v/total,calls=""))
                 for i,v in enumerate(p.kernel_ms):
                     profile_rows.append(dict(mode=name,trial=trial,kind="kernel",name=KERNEL_NAMES[i],
                                              ms=v,share_pct=100*v/total,calls=p.calls[i]))
@@ -295,7 +329,9 @@ def benchmark(args,lib,hwc,rgb,w,load_ms,pack_ms):
                              arena_bytes=info.arena_bytes if ctx else "",
                              peak_live_bytes=info.peak_live_bytes if ctx else "",
                              packed_rgb_bytes=info.input_bytes if ctx else "",
-                             avoided_copy_bytes=info.avoided_copy_bytes if ctx else ""))
+                             avoided_copy_bytes=info.avoided_copy_bytes if ctx else "",
+                             omp_worker_cpus=worker_cpus if ctx else "",
+                             empty_omp_region_us=team_us if ctx else ""))
             print(f"{args.size} threads={t} {name}: {ms:.3f} ms",flush=True)
         write_csv(args.out/"latency.csv",rows)
         write_csv(args.out/"profile.csv",profile_rows)
@@ -311,7 +347,7 @@ def main():
     p.add_argument("--library",type=Path,default=Path("build/yolov8s/libyolov8s.so"))
     p.add_argument("--size",type=int,required=True)
     p.add_argument("--threads",default="1")
-    p.add_argument("--flags",default="0")
+    p.add_argument("--flags",default="15")
     p.add_argument("--image",type=Path)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--warmup",type=int,default=3)
@@ -333,7 +369,9 @@ def main():
         p.error("need two timed calls and at least one warmup")
     args.out.mkdir(parents=True,exist_ok=False)
     metadata=dict(size=args.size,threads=args.threads,flags=args.flags,cpus=sorted(allowed),
-                  torch=torch.__version__,mkldnn=torch.backends.mkldnn.is_available(),
+                  torch=torch.__version__,mkldnn_available=torch.backends.mkldnn.is_available(),
+                  mkldnn_enabled=torch.backends.mkldnn.enabled,
+                  weights_sha=checkpoint_sha(args.weights),
                   repeats=args.repeats,warmup=args.warmup,image=str(args.image) if args.image else None,
                   checkpoint_sha=checkpoint_sha(args.checkpoint) if args.checkpoint else None)
     (args.out/"run.json").write_text(json.dumps(metadata,indent=2)+"\n")
