@@ -147,298 +147,297 @@ float* conv_3x3(
     int stride
 )
 {   
-    int in_blocks  = input_C >> 4;   // C_in / 16
-    int out_blocks = output_C >> 4;  // C_out / 16 (strictly even)
+    const int in_blocks  = input_C >> 4;   // C_in / 16
+    const int out_blocks = output_C >> 4;  // C_out / 16 (strictly even)
 
-    int out_H = (H - 1) / stride + 1;
-    int out_W = (W - 1) / stride + 1;
+    const int out_H = (H - 1) / stride + 1;
+    const int out_W = (W - 1) / stride + 1;
 
-    // Stride constants (in float units)
+    // Constant strides (in floats)
     const int spatial_plane_stride = H * W * 16;
     const int row_stride           = W * 16;
-    const int pixel_stride         = 16;
-    const int tap_stride           = 256;
+    const int out_row_stride       = out_W * 16;
+    const int out_plane_stride     = out_H * out_row_stride;
     const int k_ch_block_stride    = 9 * 256;
     const int k_ob_stride          = in_blocks * k_ch_block_stride;
-    const int out_plane_stride     = out_H * out_W * 16;
+
+    // Whole-way input budget: 8 ways - 5 ways (18 KB weights) - 1 way (out/stack) = 2 ways (128 lines)
+    // stride=1 -> 3 rows * 38 lines = 114 lines (2 ways) -> W_strip = 36
+    // stride=2 -> 4 rows * 25 lines = 100 lines (2 ways) -> W_strip = 12
+    const int w_strip = (stride == 1) ? 36 : 12;
+
+    // Precomputed SIB pixel offsets
+    const int step1 = stride * 16;
+    const int step2 = stride * 32;
+    const int step3 = stride * 48;
+    const int step4 = stride * 64;
+    const int step5 = stride * 80;
 
     const __mmask16 mask_all  = 0xFFFF;
     const __mmask16 mask_zero = 0x0000;
 
-    // Pre-calculate remainder (YOLO guarantees w_left is either 2 or 4)
-    int w_left = out_W % 6;
-
     float *output = (float *)_mm_malloc(out_H * out_W * output_C * sizeof(float),64);    
-    float* out_ob0_ptr = output;
+    float* out_ob0_base = output;
+    
 
     for (int ob = 0; ob < out_blocks; ob += 2) {
-        float* out_row0_ptr = out_ob0_ptr;
-        float* out_row1_ptr = out_ob0_ptr + out_plane_stride;
+        float* out_ob1_base = out_ob0_base + out_plane_stride;
 
-        for (int oh = 0; oh < out_H; ++oh) {
-            int ow = 0;
-            int ih_base = oh * stride;
-            float* out_tile0_ptr = out_row0_ptr;
-            float* out_tile1_ptr = out_row1_ptr;
+        const float* in_ch_ptr  = input;
+        const float* k0_ib_base = kernel + ob * k_ob_stride;
+        const float* k1_ib_base = k0_ib_base + k_ob_stride;
 
-            // 1. MAIN TILE LOOP (6 pixels x 32 output channels)
-            for (; ow <= out_W - 6; ow += 6) {
-                __m512 z0_0 = _mm512_setzero_ps(), z0_1 = _mm512_setzero_ps();
-                __m512 z1_0 = _mm512_setzero_ps(), z1_1 = _mm512_setzero_ps();
-                __m512 z2_0 = _mm512_setzero_ps(), z2_1 = _mm512_setzero_ps();
-                __m512 z3_0 = _mm512_setzero_ps(), z3_1 = _mm512_setzero_ps();
-                __m512 z4_0 = _mm512_setzero_ps(), z4_1 = _mm512_setzero_ps();
-                __m512 z5_0 = _mm512_setzero_ps(), z5_1 = _mm512_setzero_ps();
+        // Full 3x3 weight pair (18 KB -> 5 rounded-up ways) stays stationary across all strips
+        for (int ib = 0; ib < in_blocks; ++ib) {
+            const bool first_ib = (ib == 0);
 
-                int iw_base = ow * stride;
+            for (int ow_strip_start = 0; ow_strip_start < out_W; ow_strip_start += w_strip) {
+                int ow_strip_end = ow_strip_start + w_strip;
+                if (ow_strip_end > out_W) ow_strip_end = out_W;
 
-                const float* in_ch_ptr = input;
-                const float* k0_ch_ptr = kernel + ob * k_ob_stride;
-                const float* k1_ch_ptr = k0_ch_ptr + k_ob_stride;
+                const int strip_rem = (ow_strip_end - ow_strip_start) % 6;
 
-                for (int ib = 0; ib < in_blocks; ++ib) {
-                    const float* k0_row_ptr = k0_ch_ptr;
-                    const float* k1_row_ptr = k1_ch_ptr;
+                float* out_row0_ptr = out_ob0_base + ow_strip_start * 16;
+                float* out_row1_ptr = out_ob1_base + ow_strip_start * 16;
 
-                    for (int kh = 0; kh < 3; ++kh) {
-                        int ih = ih_base + kh - 1;
+                for (int oh = 0; oh < out_H; ++oh) {
+                    int ow = ow_strip_start;
+                    const int ih_base = oh * stride;
+                    float* out_tile0_ptr = out_row0_ptr;
+                    float* out_tile1_ptr = out_row1_ptr;
 
-                        if (ih >= 0 && ih < H) {
-                            const float* in_row_ptr = in_ch_ptr + ih * row_stride;
-                            const float* k0_tap_ptr = k0_row_ptr;
-                            const float* k1_tap_ptr = k1_row_ptr;
+                    // 1. MAIN TILE LOOP: 6 pixels x 32 channels (14 ZMMs)
+                    for (; ow <= ow_strip_end - 6; ow += 6) {
+                        __m512 z0_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr);
+                        __m512 z1_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 16);
+                        __m512 z2_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 32);
+                        __m512 z3_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 48);
+                        __m512 z4_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 64);
+                        __m512 z5_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 80);
 
-                            for (int kw = 0; kw < 3; ++kw) {
-                                int iw0 = iw_base + 0 * stride + kw - 1;
-                                bool iw0_valid = (iw0 >= 0);
-                                int safe_iw0  = iw0_valid ? iw0 : 0;
-                                __mmask16 m0  = iw0_valid ? mask_all : mask_zero;
+                        __m512 z0_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr);
+                        __m512 z1_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 16);
+                        __m512 z2_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 32);
+                        __m512 z3_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 48);
+                        __m512 z4_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 64);
+                        __m512 z5_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 80);
 
-                                const float* in_p0 = in_row_ptr + safe_iw0 * pixel_stride;
-                                const float* in_p1 = in_row_ptr + (iw_base + 1 * stride + kw - 1) * pixel_stride;
-                                const float* in_p2 = in_row_ptr + (iw_base + 2 * stride + kw - 1) * pixel_stride;
-                                const float* in_p3 = in_row_ptr + (iw_base + 3 * stride + kw - 1) * pixel_stride;
-                                const float* in_p4 = in_row_ptr + (iw_base + 4 * stride + kw - 1) * pixel_stride;
-                                const float* in_p5 = in_row_ptr + (iw_base + 5 * stride + kw - 1) * pixel_stride;
+                        const int iw_base = ow * stride;
+                        const float* k0_tap_ptr = k0_ib_base;
+                        const float* k1_tap_ptr = k1_ib_base;
 
-                                const float* k0_ic_ptr = k0_tap_ptr;
-                                const float* k1_ic_ptr = k1_tap_ptr;
+                        for (int kh = 0; kh < 3; ++kh) {
+                            const int ih = ih_base + kh - 1;
 
-                                #pragma unroll(16)
-                                for (int ic = 0; ic < 16; ++ic) {
-                                    __m512 w0 = _mm512_load_ps(k0_ic_ptr);
-                                    z0_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w0, z0_0, m0);
-                                    z1_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w0, z1_0);
-                                    z2_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p2[ic]), w0, z2_0);
+                            if ((unsigned)ih < (unsigned)H) {
+                                const float* in_row_ptr = in_ch_ptr + ih * row_stride;
+                                const float* in_p_mid   = in_row_ptr + (iw_base - 1) * 16;
 
-                                    __m512 w1 = _mm512_load_ps(k1_ic_ptr);
-                                    z3_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p3[ic]), w0, z3_0);
-                                    z4_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p4[ic]), w0, z4_0);
-                                    z5_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p5[ic]), w0, z5_0);
+                                for (int kw = 0; kw < 3; ++kw) {
+                                    const int iw0 = iw_base + kw - 1;
+                                    const int iw5 = iw0 + 5 * stride;
 
-                                    z0_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w1, z0_1, m0);
-                                    z1_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w1, z1_1);
-                                    z2_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p2[ic]), w1, z2_1);
-                                    z3_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p3[ic]), w1, z3_1);
-                                    z4_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p4[ic]), w1, z4_1);
-                                    z5_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p5[ic]), w1, z5_1);
+                                    const bool iw0_valid = (iw0 >= 0);
+                                    const bool iw5_valid = (iw5 < W);
 
-                                    k0_ic_ptr += 16;
-                                    k1_ic_ptr += 16;
+                                    const __mmask16 m0 = iw0_valid ? mask_all : mask_zero;
+                                    const __mmask16 m5 = iw5_valid ? mask_all : mask_zero;
+
+                                    const float* in_p0 = iw0_valid ? in_p_mid : in_row_ptr;
+                                    const float* in_p5 = iw5_valid ? (in_p_mid + step5) : in_row_ptr;
+
+                                    #pragma unroll(4)
+                                    for (int ic = 0; ic < 16; ++ic) {
+                                        __m512 w = _mm512_load_ps(k0_tap_ptr);
+                                        z0_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_0, m0);
+                                        z1_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step1]), w, z1_0);
+                                        z2_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step2]), w, z2_0);
+                                        z3_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step3]), w, z3_0);
+                                        z4_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step4]), w, z4_0);
+                                        z5_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p5[ic]),          w, z5_0, m5);
+
+                                        w = _mm512_load_ps(k1_tap_ptr);
+                                        z0_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_1, m0);
+                                        z1_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step1]), w, z1_1);
+                                        z2_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step2]), w, z2_1);
+                                        z3_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step3]), w, z3_1);
+                                        z4_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step4]), w, z4_1);
+                                        z5_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p5[ic]),          w, z5_1, m5);
+
+                                        k0_tap_ptr += 16;
+                                        k1_tap_ptr += 16;
+                                    }
+
+                                    in_p_mid += 16;
                                 }
-
-                                k0_tap_ptr += tap_stride;
-                                k1_tap_ptr += tap_stride;
+                            } else {
+                                k0_tap_ptr += 768;
+                                k1_tap_ptr += 768;
                             }
                         }
-                        k0_row_ptr += 3 * tap_stride;
-                        k1_row_ptr += 3 * tap_stride;
+
+                        _mm512_store_ps(out_tile0_ptr,      z0_0);
+                        _mm512_store_ps(out_tile0_ptr + 16, z1_0);
+                        _mm512_store_ps(out_tile0_ptr + 32, z2_0);
+                        _mm512_store_ps(out_tile0_ptr + 48, z3_0);
+                        _mm512_store_ps(out_tile0_ptr + 64, z4_0);
+                        _mm512_store_ps(out_tile0_ptr + 80, z5_0);
+
+                        _mm512_store_ps(out_tile1_ptr,      z0_1);
+                        _mm512_store_ps(out_tile1_ptr + 16, z1_1);
+                        _mm512_store_ps(out_tile1_ptr + 32, z2_1);
+                        _mm512_store_ps(out_tile1_ptr + 48, z3_1);
+                        _mm512_store_ps(out_tile1_ptr + 64, z4_1);
+                        _mm512_store_ps(out_tile1_ptr + 80, z5_1);
+
+                        out_tile0_ptr += 96;
+                        out_tile1_ptr += 96;
                     }
 
-                    in_ch_ptr += spatial_plane_stride;
-                    k0_ch_ptr += k_ch_block_stride;
-                    k1_ch_ptr += k_ch_block_stride;
+                    // 2. STRIP TAIL HANDLING: strip_rem == 4
+                    if (strip_rem == 4) {
+                        __m512 z0_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr);
+                        __m512 z1_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 16);
+                        __m512 z2_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 32);
+                        __m512 z3_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 48);
+
+                        __m512 z0_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr);
+                        __m512 z1_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 16);
+                        __m512 z2_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 32);
+                        __m512 z3_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 48);
+
+                        const int iw_base = ow * stride;
+                        const float* k0_tap_ptr = k0_ib_base;
+                        const float* k1_tap_ptr = k1_ib_base;
+
+                        for (int kh = 0; kh < 3; ++kh) {
+                            const int ih = ih_base + kh - 1;
+
+                            if ((unsigned)ih < (unsigned)H) {
+                                const float* in_row_ptr = in_ch_ptr + ih * row_stride;
+                                const float* in_p_mid   = in_row_ptr + (iw_base - 1) * 16;
+
+                                for (int kw = 0; kw < 3; ++kw) {
+                                    const int iw0 = iw_base + kw - 1;
+                                    const int iw3 = iw0 + 3 * stride;
+
+                                    const bool iw0_valid = (iw0 >= 0);
+                                    const bool iw3_valid = (iw3 < W);
+
+                                    const __mmask16 m0 = iw0_valid ? mask_all : mask_zero;
+                                    const __mmask16 m3 = iw3_valid ? mask_all : mask_zero;
+
+                                    const float* in_p0 = iw0_valid ? in_p_mid : in_row_ptr;
+                                    const float* in_p3 = iw3_valid ? (in_p_mid + step3) : in_row_ptr;
+
+                                    #pragma unroll(4)
+                                    for (int ic = 0; ic < 16; ++ic) {
+                                        __m512 w = _mm512_load_ps(k0_tap_ptr);
+                                        z0_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_0, m0);
+                                        z1_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step1]), w, z1_0);
+                                        z2_0 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step2]), w, z2_0);
+                                        z3_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p3[ic]),          w, z3_0, m3);
+
+                                        w = _mm512_load_ps(k1_tap_ptr);
+                                        z0_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_1, m0);
+                                        z1_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step1]), w, z1_1);
+                                        z2_1 = _mm512_fmadd_ps      (_mm512_set1_ps(in_p_mid[ic + step2]), w, z2_1);
+                                        z3_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p3[ic]),          w, z3_1, m3);
+
+                                        k0_tap_ptr += 16;
+                                        k1_tap_ptr += 16;
+                                    }
+
+                                    in_p_mid += 16;
+                                }
+                            } else {
+                                k0_tap_ptr += 768;
+                                k1_tap_ptr += 768;
+                            }
+                        }
+
+                        _mm512_store_ps(out_tile0_ptr,      z0_0);
+                        _mm512_store_ps(out_tile0_ptr + 16, z1_0);
+                        _mm512_store_ps(out_tile0_ptr + 32, z2_0);
+                        _mm512_store_ps(out_tile0_ptr + 48, z3_0);
+
+                        _mm512_store_ps(out_tile1_ptr,      z0_1);
+                        _mm512_store_ps(out_tile1_ptr + 16, z1_1);
+                        _mm512_store_ps(out_tile1_ptr + 32, z2_1);
+                        _mm512_store_ps(out_tile1_ptr + 48, z3_1);
+
+                    // 3. STRIP TAIL HANDLING: strip_rem == 2
+                    } else if (strip_rem == 2) {
+                        __m512 z0_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr);
+                        __m512 z1_0 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile0_ptr + 16);
+
+                        __m512 z0_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr);
+                        __m512 z1_1 = first_ib ? _mm512_setzero_ps() : _mm512_load_ps(out_tile1_ptr + 16);
+
+                        const int iw_base = ow * stride;
+                        const float* k0_tap_ptr = k0_ib_base;
+                        const float* k1_tap_ptr = k1_ib_base;
+
+                        for (int kh = 0; kh < 3; ++kh) {
+                            const int ih = ih_base + kh - 1;
+
+                            if ((unsigned)ih < (unsigned)H) {
+                                const float* in_row_ptr = in_ch_ptr + ih * row_stride;
+                                const float* in_p_mid   = in_row_ptr + (iw_base - 1) * 16;
+
+                                for (int kw = 0; kw < 3; ++kw) {
+                                    const int iw0 = iw_base + kw - 1;
+                                    const int iw1 = iw0 + stride;
+
+                                    const bool iw0_valid = (iw0 >= 0);
+                                    const bool iw1_valid = (iw1 < W);
+
+                                    const __mmask16 m0 = iw0_valid ? mask_all : mask_zero;
+                                    const __mmask16 m1 = iw1_valid ? mask_all : mask_zero;
+
+                                    const float* in_p0 = iw0_valid ? in_p_mid : in_row_ptr;
+                                    const float* in_p1 = iw1_valid ? (in_p_mid + step1) : in_row_ptr;
+
+                                    #pragma unroll(4)
+                                    for (int ic = 0; ic < 16; ++ic) {
+                                        __m512 w = _mm512_load_ps(k0_tap_ptr);
+                                        z0_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_0, m0);
+                                        z1_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p1[ic]),          w, z1_0, m1);
+
+                                        w = _mm512_load_ps(k1_tap_ptr);
+                                        z0_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p0[ic]),          w, z0_1, m0);
+                                        z1_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p1[ic]),          w, z1_1, m1);
+
+                                        k0_tap_ptr += 16;
+                                        k1_tap_ptr += 16;
+                                    }
+
+                                    in_p_mid += 16;
+                                }
+                            } else {
+                                k0_tap_ptr += 768;
+                                k1_tap_ptr += 768;
+                            }
+                        }
+
+                        _mm512_store_ps(out_tile0_ptr,      z0_0);
+                        _mm512_store_ps(out_tile0_ptr + 16, z1_0);
+
+                        _mm512_store_ps(out_tile1_ptr,      z0_1);
+                        _mm512_store_ps(out_tile1_ptr + 16, z1_1);
+                    }
+
+                    out_row0_ptr += out_row_stride;
+                    out_row1_ptr += out_row_stride;
                 }
-
-                _mm512_store_ps(out_tile0_ptr + 0 * pixel_stride, z0_0);
-                _mm512_store_ps(out_tile1_ptr + 0 * pixel_stride, z0_1);
-
-                _mm512_store_ps(out_tile0_ptr + 1 * pixel_stride, z1_0);
-                _mm512_store_ps(out_tile1_ptr + 1 * pixel_stride, z1_1);
-
-                _mm512_store_ps(out_tile0_ptr + 2 * pixel_stride, z2_0);
-                _mm512_store_ps(out_tile1_ptr + 2 * pixel_stride, z2_1);
-
-                _mm512_store_ps(out_tile0_ptr + 3 * pixel_stride, z3_0);
-                _mm512_store_ps(out_tile1_ptr + 3 * pixel_stride, z3_1);
-
-                _mm512_store_ps(out_tile0_ptr + 4 * pixel_stride, z4_0);
-                _mm512_store_ps(out_tile1_ptr + 4 * pixel_stride, z4_1);
-
-                _mm512_store_ps(out_tile0_ptr + 5 * pixel_stride, z5_0);
-                _mm512_store_ps(out_tile1_ptr + 5 * pixel_stride, z5_1);
-
-                out_tile0_ptr += 6 * pixel_stride;
-                out_tile1_ptr += 6 * pixel_stride;
             }
 
-            // 2. PIPELINED YOLO TAIL HANDLING (Remainder is strictly 2 or 4)
-            if (w_left == 4) {
-                __m512 z0_0 = _mm512_setzero_ps(), z0_1 = _mm512_setzero_ps();
-                __m512 z1_0 = _mm512_setzero_ps(), z1_1 = _mm512_setzero_ps();
-                __m512 z2_0 = _mm512_setzero_ps(), z2_1 = _mm512_setzero_ps();
-                __m512 z3_0 = _mm512_setzero_ps(), z3_1 = _mm512_setzero_ps();
-
-                int iw_base = ow * stride;
-
-                const float* in_ch_ptr = input;
-                const float* k0_ch_ptr = kernel + ob * k_ob_stride;
-                const float* k1_ch_ptr = k0_ch_ptr + k_ob_stride;
-
-                for (int ib = 0; ib < in_blocks; ++ib) {
-                    const float* k0_row_ptr = k0_ch_ptr;
-                    const float* k1_row_ptr = k1_ch_ptr;
-
-                    for (int kh = 0; kh < 3; ++kh) {
-                        int ih = ih_base + kh - 1;
-
-                        if (ih >= 0 && ih < H) {
-                            const float* in_row_ptr = in_ch_ptr + ih * row_stride;
-                            const float* k0_tap_ptr = k0_row_ptr;
-                            const float* k1_tap_ptr = k1_row_ptr;
-
-                            for (int kw = 0; kw < 3; ++kw) {
-                                int iw3 = iw_base + 3 * stride + kw - 1;
-                                bool iw3_valid = (iw3 < W);
-                                int safe_iw3  = iw3_valid ? iw3 : 0;
-                                __mmask16 m3  = iw3_valid ? mask_all : mask_zero;
-
-                                const float* in_p0 = in_row_ptr + (iw_base + 0 * stride + kw - 1) * pixel_stride;
-                                const float* in_p1 = in_row_ptr + (iw_base + 1 * stride + kw - 1) * pixel_stride;
-                                const float* in_p2 = in_row_ptr + (iw_base + 2 * stride + kw - 1) * pixel_stride;
-                                const float* in_p3 = in_row_ptr + safe_iw3 * pixel_stride;
-
-                                const float* k0_ic_ptr = k0_tap_ptr;
-                                const float* k1_ic_ptr = k1_tap_ptr;
-
-                                #pragma unroll(16)
-                                for (int ic = 0; ic < 16; ++ic) {
-                                    __m512 w0 = _mm512_load_ps(k0_ic_ptr);
-                                    z0_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w0, z0_0);
-                                    z1_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w0, z1_0);
-
-                                    __m512 w1 = _mm512_load_ps(k1_ic_ptr);
-                                    z2_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p2[ic]), w0, z2_0);
-                                    z3_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p3[ic]), w0, z3_0, m3);
-
-                                    z0_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w1, z0_1);
-                                    z1_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w1, z1_1);
-                                    z2_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p2[ic]), w1, z2_1);
-                                    z3_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p3[ic]), w1, z3_1, m3);
-
-                                    k0_ic_ptr += 16;
-                                    k1_ic_ptr += 16;
-                                }
-
-                                k0_tap_ptr += tap_stride;
-                                k1_tap_ptr += tap_stride;
-                            }
-                        }
-                        k0_row_ptr += 3 * tap_stride;
-                        k1_row_ptr += 3 * tap_stride;
-                    }
-
-                    in_ch_ptr += spatial_plane_stride;
-                    k0_ch_ptr += k_ch_block_stride;
-                    k1_ch_ptr += k_ch_block_stride;
-                }
-
-                _mm512_store_ps(out_tile0_ptr + 0 * pixel_stride, z0_0);
-                _mm512_store_ps(out_tile1_ptr + 0 * pixel_stride, z0_1);
-
-                _mm512_store_ps(out_tile0_ptr + 1 * pixel_stride, z1_0);
-                _mm512_store_ps(out_tile1_ptr + 1 * pixel_stride, z1_1);
-
-                _mm512_store_ps(out_tile0_ptr + 2 * pixel_stride, z2_0);
-                _mm512_store_ps(out_tile1_ptr + 2 * pixel_stride, z2_1);
-
-                _mm512_store_ps(out_tile0_ptr + 3 * pixel_stride, z3_0);
-                _mm512_store_ps(out_tile1_ptr + 3 * pixel_stride, z3_1);
-
-            } else if (w_left == 2) {
-                __m512 z0_0 = _mm512_setzero_ps(), z0_1 = _mm512_setzero_ps();
-                __m512 z1_0 = _mm512_setzero_ps(), z1_1 = _mm512_setzero_ps();
-
-                int iw_base = ow * stride;
-
-                const float* in_ch_ptr = input;
-                const float* k0_ch_ptr = kernel + ob * k_ob_stride;
-                const float* k1_ch_ptr = k0_ch_ptr + k_ob_stride;
-
-                for (int ib = 0; ib < in_blocks; ++ib) {
-                    const float* k0_row_ptr = k0_ch_ptr;
-                    const float* k1_row_ptr = k1_ch_ptr;
-
-                    for (int kh = 0; kh < 3; ++kh) {
-                        int ih = ih_base + kh - 1;
-
-                        if (ih >= 0 && ih < H) {
-                            const float* in_row_ptr = in_ch_ptr + ih * row_stride;
-                            const float* k0_tap_ptr = k0_row_ptr;
-                            const float* k1_tap_ptr = k1_row_ptr;
-
-                            for (int kw = 0; kw < 3; ++kw) {
-                                int iw1 = iw_base + 1 * stride + kw - 1;
-                                bool iw1_valid = (iw1 < W);
-                                int safe_iw1  = iw1_valid ? iw1 : 0;
-                                __mmask16 m1  = iw1_valid ? mask_all : mask_zero;
-
-                                const float* in_p0 = in_row_ptr + (iw_base + 0 * stride + kw - 1) * pixel_stride;
-                                const float* in_p1 = in_row_ptr + safe_iw1 * pixel_stride;
-
-                                const float* k0_ic_ptr = k0_tap_ptr;
-                                const float* k1_ic_ptr = k1_tap_ptr;
-
-                                #pragma unroll(16)
-                                for (int ic = 0; ic < 16; ++ic) {
-                                    __m512 w0 = _mm512_load_ps(k0_ic_ptr);
-                                    z0_0 = _mm512_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w0, z0_0);
-
-                                    __m512 w1 = _mm512_load_ps(k1_ic_ptr);
-                                    z1_0 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w0, z1_0, m1);
-
-                                    z0_1 = _mm512_fmadd_ps(_mm512_set1_ps(in_p0[ic]), w1, z0_1);
-                                    z1_1 = _mm512_mask3_fmadd_ps(_mm512_set1_ps(in_p1[ic]), w1, z1_1, m1);
-
-                                    k0_ic_ptr += 16;
-                                    k1_ic_ptr += 16;
-                                }
-
-                                k0_tap_ptr += tap_stride;
-                                k1_tap_ptr += tap_stride;
-                            }
-                        }
-                        k0_row_ptr += 3 * tap_stride;
-                        k1_row_ptr += 3 * tap_stride;
-                    }
-
-                    in_ch_ptr += spatial_plane_stride;
-                    k0_ch_ptr += k_ch_block_stride;
-                    k1_ch_ptr += k_ch_block_stride;
-                }
-
-                _mm512_store_ps(out_tile0_ptr + 0 * pixel_stride, z0_0);
-                _mm512_store_ps(out_tile1_ptr + 0 * pixel_stride, z0_1);
-
-                _mm512_store_ps(out_tile0_ptr + 1 * pixel_stride, z1_0);
-                _mm512_store_ps(out_tile1_ptr + 1 * pixel_stride, z1_1);
-            }
-
-            out_row0_ptr += out_W * pixel_stride;
-            out_row1_ptr += out_W * pixel_stride;
+            in_ch_ptr  += spatial_plane_stride;
+            k0_ib_base += k_ch_block_stride;
+            k1_ib_base += k_ch_block_stride;
         }
 
-        out_ob0_ptr += 2 * out_plane_stride;
+        out_ob0_base += 2 * out_plane_stride;
     }
 
     return output;
