@@ -149,3 +149,41 @@ include memory_kernels.mk
 
 $(P0_MEMORY): tests/test_p0_memory.c $(KERNEL_SRC) $(KERNEL_HEADERS) $(MEMORY_LIB) | $(P0_BUILD)
 	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(KERNEL_SRC) $(MEMORY_LIB) $(LDLIBS)
+
+P1_BUILD = build/p1
+P1_LIB = $(P1_BUILD)/libyolov8s.so
+P1_SRC = kernels/yolov8s.c kernels/yolov8s_blocks.c $(P0_AVX) $(KERNEL_SRC) $(MEMORY_SRC)
+P1_HDR = include/yolov8s.h kernels/yolov8s_blocks.h $(P0_HEADERS) $(KERNEL_HEADERS) $(MEMORY_HDR)
+P1_BLOCK_TEST = $(P1_BUILD)/test_yolov8s_blocks.x
+P1_GRAPH_TEST = $(P1_BUILD)/test_yolov8s_graph.x
+P1_PARAMS ?= $(P1_BUILD)/pretrained
+P1_ALLOC_CHECK = -DP1_COUNT_ALLOCATIONS -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=posix_memalign,--wrap=aligned_alloc
+
+.PHONY: p1 check-p1 check-p1-sanitize clean-p1
+p1: $(P1_LIB) $(P1_BLOCK_TEST) $(P1_GRAPH_TEST)
+
+$(P1_BUILD):
+	mkdir -p $@
+
+$(P1_LIB): $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
+	$(CC) $(CFLAGS) -Iinclude -fPIC -shared -o $@ $(P1_SRC) $(LDLIBS)
+
+$(P1_BLOCK_TEST): tests/test_yolov8s_blocks.c $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
+	$(CC) $(CFLAGS) -Iinclude -Ikernels -o $@ $< $(P1_SRC) $(LDLIBS)
+
+$(P1_GRAPH_TEST): tests/test_yolov8s_graph.c $(P1_SRC) $(P1_HDR) | $(P1_BUILD)
+	$(CC) $(CFLAGS) $(P1_ALLOC_CHECK) -Iinclude -o $@ $< $(P1_SRC) $(LDLIBS)
+
+check-p1: $(P1_BLOCK_TEST) $(P1_GRAPH_TEST)
+	./$(P1_BLOCK_TEST)
+	./$(P1_GRAPH_TEST) "$(P1_PARAMS)/params.tsv" "$(P1_PARAMS)/params.f32"
+
+check-p1-sanitize: | $(P1_BUILD)
+	$(CC) $(P0_SANFLAGS) -Iinclude -Ikernels tests/test_yolov8s_blocks.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/blocks_san.x
+	$(CC) $(P0_SANFLAGS) -Iinclude tests/test_yolov8s_graph.c $(P1_SRC) $(LDLIBS) -o $(P1_BUILD)/graph_san.x
+	./$(P1_BUILD)/blocks_san.x
+	./$(P1_BUILD)/graph_san.x "$(P1_PARAMS)/params.tsv" "$(P1_PARAMS)/params.f32"
+
+clean: clean-p1
+clean-p1:
+	rm -f $(P1_LIB) $(P1_BLOCK_TEST) $(P1_GRAPH_TEST) $(P1_BUILD)/blocks_san.x $(P1_BUILD)/graph_san.x

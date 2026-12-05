@@ -3,6 +3,8 @@ YOLOv8 implementation
 
 See the [YOLOv8s P0 kernel guide](docs/YOLOV8S_P0.md) for the prepared
 convolution API, checkpoint export, correctness checks, and benchmarks.
+The [YOLOv8s P1 guide](docs/YOLOV8S_P1.md) covers the backbone and neck graph,
+workspace API, and full-pipeline validation and timing.
 
 ## Batchnorm and maxpooling skeletons
 
