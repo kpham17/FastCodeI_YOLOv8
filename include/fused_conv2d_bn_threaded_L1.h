@@ -2,6 +2,7 @@
 #include <math.h>
 #include <omp.h>
 #include <stdbool.h>
+#include <stddef.h>
 typedef struct {
     __m256 neg_mask;
     __m256 log2e;

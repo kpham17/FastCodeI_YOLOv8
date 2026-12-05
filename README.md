@@ -97,6 +97,12 @@ Consume C2f channel chunks without a separate chunk-copy pass using
 [STRIDED_CONVOLUTION.md](docs/STRIDED_CONVOLUTION.md) for the API,
 correctness tests, and a copy-plus-convolution benchmark.
 
+The fused conv2d + batchnorm kernels in
+`include/fused_conv2d_bn_threaded_L1.h` have a dedicated single/multithread
+benchmark. Build and run it with `make benchmark-fused`; see
+[the benchmark notes and results](docs/fused_conv_bn_benchmark.md) for the
+peak model and measured scaling.
+
 ## Memory kernels
 
 The production FP32 memory kernels use physical `[N][C/16][H][W][16]`

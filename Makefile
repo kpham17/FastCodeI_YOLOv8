@@ -8,7 +8,7 @@ KERNEL_LIB = kernels/libfastkernels.so
 KERNEL_SRC = kernels/batchnorm_maxpool_skeleton.c
 KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
 
-.PHONY: all test kernels benchmark-strided benchmark-kernels benchmark-libtorch check-upconcat benchmark-upconcat clean
+.PHONY: all test kernels benchmark-strided benchmark-kernels benchmark-libtorch benchmark-fused check-upconcat benchmark-upconcat clean
 
 all: $(TEST_BIN)
 
@@ -23,6 +23,13 @@ benchmark_conv_strided.x: tests/benchmark_conv_strided.c include/conv2D.h includ
 
 benchmark-strided: benchmark_conv_strided.x
 	./benchmark_conv_strided.x
+
+benchmark_fused_conv_bn.x: benchmarks/bench_fused_conv_bn.c include/fused_conv2d_bn_threaded_L1.h
+	$(CC) $(CFLAGS) -fopenmp -o $@ $< $(LDLIBS)
+
+benchmark-fused: benchmark_fused_conv_bn.x
+	taskset -c $${FUSED_CPUS:-0} ./benchmark_fused_conv_bn.x \
+		$${FUSED_THREADS:-1} $${FUSED_REPEATS:-9} $${FUSED_KERNEL:-both}
 
 benchmark.x: tests/benchmark.c $(HEADERS)
 	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
@@ -63,7 +70,7 @@ test: $(TEST_BIN)
 
 clean:
 	rm -f $(TEST_BIN) benchmark_conv_strided.x benchmark_batchnorm_maxpool.x \
-		benchmark_libtorch_kernels.x \
+		benchmark_libtorch_kernels.x benchmark_fused_conv_bn.x \
 		$(KERNEL_LIB) $(CHUNK_OBJ) $(CHUNK_LIB) $(CHUNK_TEST_BIN)
 
 # Materialized NHWC channel halves; ece020 AVX2 / AVX-512F target.
