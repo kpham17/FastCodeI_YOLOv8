@@ -154,6 +154,13 @@ int main(int argc, char **argv)
     yolov8s_workspace_destroy(baseline);
     yolov8s_workspace_destroy(direct);
     yolov8s_model_destroy(model);
-    puts("640 graph passed repeat forward, lifetime, shape, and bitwise equivalence checks");
+    model = NULL;
+    direct = NULL;
+    require(!yolov8s_model_load(&model, argv[1], argv[2]) &&
+            !yolov8s_workspace_create(&direct, side, YOLOV8S_DIRECT),
+            "Model or workspace recreation failed");
+    yolov8s_workspace_destroy(direct);
+    yolov8s_model_destroy(model);
+    puts("640 graph passed repeat setup, forward, lifetime, shape, and bitwise equivalence checks");
     return 0;
 }

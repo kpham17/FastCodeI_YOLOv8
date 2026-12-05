@@ -23,6 +23,7 @@ SIZES = (640, 1024, 2048)
 BASELINE, DIRECT = 0, 1
 FINAL_LAYERS = (15, 18, 21)
 SKIPS = {11: 6, 14: 4, 17: 12, 20: 9}
+RETAINED = frozenset(SKIPS.values())
 C2F = {
     2: (32, 1, True), 4: (64, 2, True), 6: (128, 2, True), 8: (256, 1, True),
     12: (128, 1, False), 15: (64, 1, False), 18: (128, 1, False), 21: (256, 1, False),
@@ -59,8 +60,10 @@ class Feature(C.Structure):
             raise ValueError(f"Invalid native feature shape={self.shape} count={self.count}")
         if C.cast(self.data, C.c_void_p).value % 64:
             raise ValueError("Native feature has an unaligned address")
-        return np.ctypeslib.as_array(self.data, (self.count,)).reshape(
+        array = np.ctypeslib.as_array(self.data, (self.count,)).reshape(
             self.channels // 16, self.side, self.side, 16)
+        array.flags.writeable = False
+        return array
 
     def chw(self):
         return self.chw16().transpose(0, 3, 1, 2).reshape(self.shape)
@@ -184,9 +187,10 @@ def load_reference(checkpoint):
     _check_checkpoint(checkpoint)
     model = YOLO(str(checkpoint.resolve())).model.cpu().float().eval()
     p0.get_layers(model, require_checkpoint=True)
+    routes = {index: [-1, source] for index, source in SKIPS.items()}
+    routes[22] = list(FINAL_LAYERS)
     for index, layer in enumerate(model.model):
-        expected = list(FINAL_LAYERS) if index == 22 else [-1, SKIPS[index]] if index in SKIPS else -1
-        if layer.f != expected:
+        if layer.f != routes.get(index, -1):
             raise ValueError(f"Unexpected checkpoint layer {index} routing: {layer.f}")
     for index, (hidden, depth, shortcut) in C2F.items():
         layer = model.model[index]
@@ -230,7 +234,7 @@ def _reference_layers(model, tensor):
     for index in range(22):
         source = [tensor, retained.pop(SKIPS[index])] if index in SKIPS else tensor
         tensor = model.model[index](source)
-        if index in SKIPS.values():
+        if index in RETAINED:
             retained[index] = tensor
         yield index, source, tensor
 
@@ -365,6 +369,7 @@ def _validate_blocks(workspace, model, tensor, label, baseline=None):
         elif baseline[index][-1] != digest:
             raise ValueError(f"{label} isolated layer {index} differs bitwise from baseline")
         hashes[index] = (*regions, digest)
+        del packed, output, source_blocks, feature
     return hashes
 
 
@@ -383,7 +388,7 @@ def main():
     torch.set_num_interop_threads(1)
     model = load_reference(args.checkpoint)
     print(json.dumps(ensure_archive(model, args.checkpoint, args.out), sort_keys=True), flush=True)
-    print(f"Tolerance graph={GRAPH_TOLERANCE} block={BLOCK_TOLERANCE}; "
+    print(f"Tolerance graph={GRAPH_TOLERANCE} block={BLOCK_TOLERANCE} "
           f"max_rel denominator floor={RELATIVE_FLOOR:g}", flush=True)
 
     with Native(args.library, args.out) as native:
