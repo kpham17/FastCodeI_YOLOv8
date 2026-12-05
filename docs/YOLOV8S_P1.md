@@ -5,6 +5,9 @@ the three backbone and neck feature maps at layers 15, 18, and 21. It accepts
 batch-one normalized RGB FP32 input in CHW order at 640, 1024, or 2048 square.
 Layer 22 and detection postprocessing are outside this API.
 
+See the [ece020 results](YOLOV8S_P1_REPORT.md) for the full correctness and
+performance measurements.
+
 ## C API
 
 Use `include/yolov8s.h` with `build/p1/libyolov8s.so`. The model owns its
