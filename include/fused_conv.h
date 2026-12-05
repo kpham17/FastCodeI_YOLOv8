@@ -637,7 +637,9 @@ void fused_conv_3x3_kernel_chw32(
     const ptrdiff_t k_ob_stride      = (ptrdiff_t)in_blocks * 9216; // 9 * 32 * 32
 
     const int w_strip     = (stride == 1) ? 18 : 12;
-    const int num_strips  = (out_W + w_strip - 1) / w_strip;
+    // Strip zero owns the single left-edge pixel and a full interior strip.
+    // Starting later strips at 1 mod 6 avoids losing a tile to edge handling.
+    const int num_strips = out_W == 1 ? 1 : (out_W + w_strip - 2) / w_strip;
     // Keep small grids balanced across cores without changing the serial tile.
     const bool short_task_list = out_blocks * num_strips < 4 * num_threads;
     const int row_tile = num_threads > 1 && (short_task_list || input_C == 3)
@@ -662,8 +664,8 @@ void fused_conv_3x3_kernel_chw32(
             const int oh_start = (task % row_tiles) * row_tile;
             const int oh_end = oh_start + row_tile < out_H ? oh_start + row_tile : out_H;
 
-            const int ow_strip_start = strip_idx * w_strip;
-            int ow_strip_end = ow_strip_start + w_strip;
+            const int ow_strip_start = strip_idx ? 1 + strip_idx * w_strip : 0;
+            int ow_strip_end = 1 + (strip_idx + 1) * w_strip;
             if (ow_strip_end > out_W) ow_strip_end = out_W;
 
             float* const out_ob_strip    = output + (ptrdiff_t)ob * out_plane_stride + ((ptrdiff_t)oh_start * out_W + ow_strip_start) * 32;

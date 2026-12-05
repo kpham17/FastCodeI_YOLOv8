@@ -3,7 +3,6 @@
 #include <omp.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 
 enum { FMA_ITERS = 400000, FMA_CHAINS = 12 };
@@ -23,6 +22,11 @@ static __attribute__((noinline)) float fma_registers(void) {
     __m512 sum=acc[0];
     for (int j=1;j<FMA_CHAINS;++j) sum=_mm512_add_ps(sum,acc[j]);
     return _mm512_reduce_add_ps(sum);
+}
+static __attribute__((noinline)) void copy_stream(float *restrict d,const float *restrict a,
+                                                   size_t n) {
+    for (size_t i=0;i<n;i+=16)
+        _mm512_store_ps(d+i,_mm512_load_ps(a+i));
 }
 static __attribute__((noinline)) void add_stream(float *restrict d,const float *restrict a,
                                                   const float *restrict b,size_t n) {
@@ -44,14 +48,14 @@ static void measure(const char *tier,int t,size_t bytes,int streams) {
             float *b=streams==3?_mm_malloc(span,64):NULL;
             if (!a || !d || (streams==3 && !b)) exit(2);
             for (size_t i=0;i<n;++i) { a[i]=i%11; d[i]=1; if (b) b[i]=i%31; }
-            if (b) add_stream(d,a,b,n); else memcpy(d,a,span);
+            if (b) add_stream(d,a,b,n); else copy_stream(d,a,n);
             #pragma omp barrier
             #pragma omp master
             start=now();
             #pragma omp barrier
             for (int k=0;k<repeats;++k) {
                 if (b) add_stream(d,a,b,n);
-                else memcpy(d,a,span);
+                else copy_stream(d,a,n);
                 __asm__ volatile("" : : "r"(d) : "memory");
             }
             #pragma omp barrier
@@ -92,7 +96,7 @@ int main(int argc,char **argv) {
     for (int s=2;s<=3;++s) {
         measure("L1",t,16u*1024*t,s);
         measure("L2",t,512u*1024*t,s);
-        measure("L3",t,8u<<20,s);
+        measure("L3",t,(t==8 ? 10u : 6u)<<20,s);
         measure("DRAM",t,256u<<20,s);
     }
     return 0;

@@ -47,13 +47,32 @@ void chw32_conv(const float *input, int h, int w, int ci, const float *packed,
                                    chw32_channels(co),stride,output,threads);
 }
 
+static inline __m512 silu_zmm(__m512 x) {
+    // Same range reduction, Taylor coefficients, and reciprocal as the fusion.
+    const __m512 one = _mm512_set1_ps(1.0f);
+    const __m512 neg_x = _mm512_sub_ps(_mm512_setzero_ps(), x);
+    const __m512i power = _mm512_cvtps_epi32(_mm512_mul_ps(neg_x, _mm512_set1_ps(1.4426950408889634f)));
+    const __m512 exp_power = _mm512_castsi512_ps(_mm512_add_epi32(
+        _mm512_slli_epi32(power, 23), _mm512_castps_si512(one)));
+    const __m512 r = _mm512_fnmadd_ps(_mm512_cvtepi32_ps(power),
+                                     _mm512_set1_ps(0.6931471805599453f), neg_x);
+    __m512 exp_r = _mm512_fmadd_ps(r, _mm512_set1_ps(1.0f / 120.0f), _mm512_set1_ps(1.0f / 24.0f));
+    exp_r = _mm512_fmadd_ps(r, exp_r, _mm512_set1_ps(1.0f / 6.0f));
+    exp_r = _mm512_fmadd_ps(r, exp_r, _mm512_set1_ps(0.5f));
+    exp_r = _mm512_fmadd_ps(r, exp_r, one);
+    exp_r = _mm512_fmadd_ps(r, exp_r, one);
+    __m512 v = _mm512_mul_ps(x, _mm512_rcp14_ps(_mm512_fmadd_ps(exp_r, exp_power, one)));
+    v = _mm512_mask_mov_ps(v, _mm512_cmp_ps_mask(x, _mm512_set1_ps(87.0f), _CMP_GE_OQ), x);
+    return _mm512_mask_mov_ps(v, _mm512_cmp_ps_mask(x, _mm512_set1_ps(-87.0f), _CMP_LE_OQ),
+                              _mm512_set1_ps(-0.0f));
+}
+
 void chw32_silu(const float *input, int h, int w, int c, float *output, int threads) {
     const ptrdiff_t chunks = (ptrdiff_t)h * w * (chw32_channels(c) / 32);
-    const SiluConsts256 sc = init_silu_consts_256();
     #pragma omp parallel for schedule(static) num_threads(threads) if(threads > 1 && chunks >= 512)
-    for (ptrdiff_t i = 0; i < chunks; ++i) {
-        const float *src = input + i * 32;
-        avx256_silu_store32(_mm512_load_ps(src), _mm512_load_ps(src + 16),
-                           sc, output + i * 32);
+    for (ptrdiff_t p = 0; p < chunks; ++p) {
+        const ptrdiff_t i = p * 32;
+        _mm512_store_ps(output + i, silu_zmm(_mm512_load_ps(input + i)));
+        _mm512_store_ps(output + i + 16, silu_zmm(_mm512_load_ps(input + i + 16)));
     }
 }

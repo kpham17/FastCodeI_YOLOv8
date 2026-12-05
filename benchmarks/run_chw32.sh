@@ -51,6 +51,9 @@ for resolution in "$@"; do
     OMP_NUM_THREADS=1 taskset -c "${cpus[0]}" build/chw32/original.x original "$resolution" 1 "$repeats" > "$out/main-$resolution.csv"
     for t in 1 2 4 8; do
         mask=$(IFS=,; echo "${cpus[*]:0:t}")
+        if [ "$t" -gt 1 ]; then
+            OMP_NUM_THREADS=$t taskset -c "$mask" build/chw32/original.x original "$resolution" "$t" "$repeats" > "$out/main-$resolution-$t.csv"
+        fi
         OMP_NUM_THREADS=$t taskset -c "$mask" build/chw32/suite.x bench "$resolution" "$t" "$repeats" > "$out/chw32-$resolution-$t.csv"
     done
 done

@@ -10,7 +10,7 @@ does no allocation, layout conversion, or weight preparation during execution.
 - A logical C-channel H×W tensor occupies ceil(C/32)×H×W×32 floats. Its index
   for (c,y,x) is (((c/32)×H+y)×W+x)×32+c%32.
 - Allocate the physical size above with 64-byte base alignment. Use positive
-  dimensions up to 2048 and positive thread counts. CHW32 allocations, packed
+  spatial dimensions up to 2048, channel counts up to 1024, and positive thread counts. CHW32 allocations, packed
   weights, and the BatchNorm scale and shift vectors share this alignment.
 - Initialize every unused activation lane in a padded block to +0. The
   convolution packer zeroes weights for unused input and output channels.
@@ -53,7 +53,7 @@ use chw32_prepare_bn once per layer and pass both vectors to chw32_conv.
 - shift = beta + (conv_bias − running_mean) × scale
 - output = SiLU(fma(conv_sum, scale, shift))
 
-A NULL conv_bias means zero. Coefficients and inputs must be finite. On its
+A NULL conv_bias means zero. Coefficients and inputs must be finite. Running variance plus epsilon must be positive. On its
 normal input range, SiLU uses the existing fifth-order Taylor exponential
 approximation with range reduction and reciprocal. Large inputs saturate to
 the corresponding FP32 approximation. Use the same rounding environment for

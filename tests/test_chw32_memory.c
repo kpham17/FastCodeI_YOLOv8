@@ -12,12 +12,36 @@ static size_t idx(int h,int w,int y,int x,int c) {
 static void require(int ok, const char *test) {
     if (!ok) { fprintf(stderr, "CHW32 failure: %s\n", test); exit(1); }
 }
+static void check_prepare_bn(float *scale, float *shift) {
+    enum { C = 33 };
+    float mean[C], variance[C], gamma[C], beta[C], bias[C];
+    for (int c=0; c<C; ++c) {
+        mean[c] = (c-10)*0.1f;
+        variance[c] = 0.5f+c*0.03f;
+        gamma[c] = (c-12)*0.1f;
+        beta[c] = c*0.05f;
+        bias[c] = (c-20)*0.02f;
+    }
+    for (int with_bias=0; with_bias<=1; ++with_bias) {
+        chw32_prepare_bn(mean,variance,gamma,beta,with_bias?bias:NULL,1e-5f,C,scale,shift);
+        for (int c=0; c<C; ++c) {
+            double want_scale = gamma[c]/sqrt((double)variance[c]+1e-5);
+            double want_shift = beta[c]+((with_bias?bias[c]:0)-mean[c])*want_scale;
+            require(fabs(scale[c]-want_scale)<2e-6 && fabs(shift[c]-want_shift)<2e-6,
+                    "BatchNorm coefficient preparation");
+        }
+        for (int c=C; c<64; ++c)
+            require(scale[c]==0 && shift[c]==0,"BatchNorm coefficient padding");
+    }
+}
+
 int main(void) {
     enum { H=7, W=11, C=64, P=H*W*C };
     float *a=_mm_malloc(P*4,64), *b=_mm_malloc(P*4,64);
     float *s=_mm_malloc(4*P*4,64), *d=_mm_malloc(8*P*4,64);
     float *scale=_mm_malloc(C*4,64), *shift=_mm_malloc(C*4,64);
     require(a && b && s && d && scale && shift, "allocation");
+    check_prepare_bn(scale,shift);
     for (int i=0;i<P;++i) { a[i]=(float)(i%127-125); b[i]=(float)(i%27-6); }
     for (int i=0;i<4*P;++i) s[i]=(float)(i%129-67);
     for (int i=0;i<C;++i) { scale[i]=i/32.0f; shift[i]=i%7-2; }

@@ -187,6 +187,10 @@ static void run(fixture *f, int t, int old) {
     }
 }
 
+static int old_parallel(enum operation op) {
+    return op == F1 || op == F3 || op == SILU;
+}
+
 static int old_available(enum operation op) {
 #ifdef WITH_MAIN_CONV
     if (op == F1 || op == F3) return 1;
@@ -378,7 +382,7 @@ static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
 
 int main(int argc,char **argv) {
     if (argc<4 || argc>6) {
-        fprintf(stderr,"usage: %s check|bench|original IMAGE THREADS [REPEATS] [CASE]\n",argv[0]);
+        fprintf(stderr,"usage: %s check|bench|original IMAGE THREADS [REPEATS] [CASE|KERNEL]\n",argv[0]);
         return EXIT_FAILURE;
     }
     const int test=!strcmp(argv[1],"check"), old=!strcmp(argv[1],"original");
@@ -390,7 +394,8 @@ int main(int argc,char **argv) {
     int selected=0;
     for (size_t i=0;i<sizeof(model)/sizeof(*model);++i) {
         const workload *w=&model[i];
-        if ((old && !old_available(w->op)) || (argc==6 && strcmp(argv[5],w->name))) continue;
+        if (old && (!old_available(w->op) || (t>1 && !old_parallel(w->op)))) continue;
+        if (argc==6 && strcmp(argv[5],w->name) && strcmp(argv[5],op_names[w->op])) continue;
         fixture f;
         prepare(&f,w,resolution/w->down);
         if (test) check(&f,resolution,t);
