@@ -64,7 +64,9 @@ def latency_lines(data, out):
                 values=[float(data[side,t,mode,scope]["median_ms"]) for t in THREADS]
                 ax.plot(THREADS, values, ".-", color=color, label=name)
             ax.set_yscale("log")
+            ax.yaxis.set_major_locator(mticker.LogLocator(base=10, subs=(1, 2, 5)))
             ax.yaxis.set_major_formatter(mticker.ScalarFormatter())
+            ax.yaxis.set_minor_formatter(mticker.NullFormatter())
             if col==0:
                 ax.set_ylabel(label)
     fig.legend(*axes[0,0].get_legend_handles_labels(),loc="outside lower center",ncol=5,frameon=False)
@@ -78,7 +80,9 @@ def latency_lines(data, out):
             values=[float(data[side,t,mode,"e2e_ms"]["median_ms"]) for t in THREADS]
             ax.plot(THREADS,values,".-",color=color,label=name)
         ax.set_yscale("log")
+        ax.yaxis.set_major_locator(mticker.LogLocator(base=10, subs=(1, 2, 5)))
         ax.yaxis.set_major_formatter(mticker.ScalarFormatter())
+        ax.yaxis.set_minor_formatter(mticker.NullFormatter())
     axes[0].set_ylabel("Image-to-detections latency (ms)")
     fig.legend(*axes[0].get_legend_handles_labels(),loc="outside lower center",ncol=5,frameon=False)
     fig.suptitle("Full object detection latency on ece020",fontsize=13,weight="bold")

@@ -1,0 +1,14 @@
+In file included from tests/test_correctness.c:5:
+tests/../include/conv2D_nhwc.h:26:5: warning: loop not unrolled: the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering [-Wpass-failed=transform-warning]
+   26 |     for (int h = 0; h < H; ++ h){
+      |     ^
+tests/../include/conv2D_nhwc.h:159:17: warning: loop not unrolled: the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering [-Wpass-failed=transform-warning]
+  159 |                 for (int c = 0; c < c_iters; ++c) {
+      |                 ^
+tests/../include/conv2D_nhwc.h:159:17: warning: loop not unrolled: the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering [-Wpass-failed=transform-warning]
+tests/../include/conv2D_nhwc.h:159:17: warning: loop not unrolled: the optimizer was unable to perform the requested transformation; the transformation might be disabled or specified as part of an unsupported transformation ordering [-Wpass-failed=transform-warning]
+4 warnings generated.
+SiLU done
+Conv 1x1 done
+Conv 3x3 done
+All enabled correctness tests passed.

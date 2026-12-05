@@ -1,7 +1,62 @@
 # FastCodeI_YOLOv8
-YOLOv8 implementation
 
-## Batchnorm and maxpooling skeletons
+The active implementation on final_kernel runs pretrained YOLOv8s layers 0–21 in FP32 using the native CHW32 backbone and neck. The hybrid detector feeds the native feature maps to the original PyTorch head and uses Ultralytics letterboxing, decoding, and NMS. See the [final P5 report](docs/YOLOV8S_P5_FINAL_REPORT.md) and [CHW32 interface](docs/chw32.md).
+
+## Build and export weights
+
+The validated environment is ece020 with Intel Xeon Silver 4208, GCC 8.5, OpenMP, Linux, and Python 3.11. The benchmark uses PyTorch 2.6.0+cpu, TorchVision 0.21.0+cpu, Ultralytics 8.4.12, NumPy, and OpenCV. Matplotlib generates the report figures. Clang 20 and LLVM Archer support sanitizer checks.
+
+    make yolov8s
+    python tools/yolov8s_weights.py yolov8s.pt yolov8s.weights
+
+Use the trusted [YOLOv8s v8.3.0 release checkpoint](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8s.pt). The export and detector must use the same checkpoint. The expected digests and fixture image are in the [P3 input table](docs/YOLOV8S_P3_REPORT.md#changes-and-ablations).
+
+## Complete object detection
+
+The example uses ece020 socket-0 CPUs 0,2,4,6,8,10,12,14. Use the matching prefix for 1, 2, or 4 threads. On other systems, inspect `lscpu -e=CPU,CORE,SOCKET` and select one hardware thread per physical core.
+
+    export OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES=cores OMP_WAIT_POLICY=PASSIVE
+    taskset -c 0,2,4,6,8,10,12,14 python tools/yolov8s_end_to_end.py \
+        --image bus.jpg --checkpoint yolov8s.pt --weights yolov8s.weights \
+        --size 640 --threads 8 --output results/native --visualize
+
+The CLI returns boxes as `[x1,y1,x2,y2]` in original-image coordinates with the COCO class ID, label, and confidence in `detections.json`. `--visualize` also saves `detections.png`. Startup and output costs are in `timings.json`. Image sizes 640, 1024, and 2048 are supported. Defaults are confidence 0.25, IoU 0.70, and at most 300 detections.
+
+Run the standard eager CPU PyTorch reference with the same image, size, and thresholds.
+
+    taskset -c 0,2,4,6,8,10,12,14 python tools/yolov8s_pytorch_reference.py \
+        --image bus.jpg --checkpoint yolov8s.pt --size 640 --threads 8 \
+        --output results/pytorch --visualize
+
+## Backbone and neck only
+
+    taskset -c 0,2,4,6,8,10,12,14 python tools/yolov8s_run.py infer \
+        --image bus.jpg --weights yolov8s.weights --size 640 --threads 8 \
+        --flags 15 --direct-rgb --out results/features
+
+The feature-export CLI uses square bilinear resizing. The image-to-detections CLIs share fixed-square Ultralytics letterbox preprocessing. Native outputs use `[C/32,H,W,32]` in row-major order. The head bridge reorders and copies them into owning FP32 `[1,C,H,W]` tensors before the next native inference.
+
+| Size | P3 H×W×C | P4 H×W×C | P5 H×W×C |
+|---:|---:|---:|---:|
+| 640 | 80×80×128 | 40×40×256 | 20×20×512 |
+| 1024 | 128×128×128 | 64×64×256 | 32×32×512 |
+| 2048 | 256×256×128 | 128×128×256 | 64×64×512 |
+
+## Reproduce tests and benchmarks on ece020
+
+Set `Y8_PYTHON` to the validated interpreter. The extra images are the [Ultralytics Zidane photo](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/assets/zidane.jpg) and the [OpenCV fruit photo](https://github.com/opencv/opencv/blob/4.x/samples/data/fruits.jpg).
+
+    bash benchmarks/run_yolov8s_p4_checks.sh \
+        /scratch/y8-native-check yolov8s.pt yolov8s.weights bus.jpg zidane.jpg fruits.jpg
+    bash benchmarks/check_yolov8s_p5.sh /scratch/y8-detector-check \
+        yolov8s.pt yolov8s.weights build/yolov8s/libyolov8s.so bus.jpg zidane.jpg fruits.jpg
+    bash benchmarks/run_yolov8s_p5.sh /scratch/y8-p5 yolov8s.pt yolov8s.weights bus.jpg
+
+See the [P5 reproduction section](docs/YOLOV8S_P5_FINAL_REPORT.md#reproduction) for operator ablations, machine references, summarization, and plot commands.
+
+## Legacy CHW16 and NHWC experiments
+
+### Batchnorm and maxpooling skeletons
 
 The C APIs use CHW16 tensors stored as `[N][ceil(C / 16)][H][W][16]`.
 The `C` argument remains the logical channel count; the final block is

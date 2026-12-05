@@ -1,0 +1,10 @@
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib64/libthread_db.so.1".
+fixture weight pointer modulo 64: 32
+
+Program received signal SIGSEGV, Segmentation fault.
+kernel_pack (kernel=kernel@entry=0x607aa0, K=K@entry=32, output_C=output_C@entry=32) at tests/../include/conv2D_nhwc.h:85
+85	                _mm512_store_ps(ptr_out + 16, _mm512_load_ps(ptr0+16));
+#0  kernel_pack (kernel=kernel@entry=0x607aa0, K=K@entry=32, output_C=output_C@entry=32) at tests/../include/conv2D_nhwc.h:85
+#1  0x0000000000400ce0 in test_conv_1x1 () at tests/test_correctness.c:77
+#2  main () at tests/test_correctness.c:200

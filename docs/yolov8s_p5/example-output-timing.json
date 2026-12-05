@@ -1,0 +1,62 @@
+[
+  {
+    "image": "bus",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "native",
+    "json_write_ms": 0.6261844635009766,
+    "plot_ms": 6.335664749145508,
+    "image_write_ms": 56.139787673950195
+  },
+  {
+    "image": "bus",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "torch",
+    "json_write_ms": 0.45318603515625,
+    "plot_ms": 2.106109619140625,
+    "image_write_ms": 47.38157844543457
+  },
+  {
+    "image": "zidane",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "native",
+    "json_write_ms": 0.634063720703125,
+    "plot_ms": 1.9351043701171875,
+    "image_write_ms": 46.117990493774414
+  },
+  {
+    "image": "zidane",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "torch",
+    "json_write_ms": 0.36727333068847656,
+    "plot_ms": 1.5384159088134766,
+    "image_write_ms": 44.784292221069336
+  },
+  {
+    "image": "fruits",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "native",
+    "json_write_ms": 0.7295608520507812,
+    "plot_ms": 2.524433135986328,
+    "image_write_ms": 18.814504623413086
+  },
+  {
+    "image": "fruits",
+    "size": 640,
+    "threads": 8,
+    "cpus": "1,3,5,7,9,11,13,15",
+    "mode": "torch",
+    "json_write_ms": 0.4831581115722656,
+    "plot_ms": 1.6560955047607422,
+    "image_write_ms": 22.04478645324707
+  }
+]

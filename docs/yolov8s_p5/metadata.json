@@ -1,0 +1,923 @@
+{
+  "640-1": {
+    "size": 640,
+    "threads": 1,
+    "cpus": [
+      1
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 1\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 1\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 1\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 68.33458137512207,
+        "cpus": "1"
+      },
+      "chw32": {
+        "cpus": "1",
+        "empty_us": 0.3542947769165039,
+        "checkpoint_ms": 68.33458137512207,
+        "weight_ms": 42.520992279052734,
+        "arena_ms": 5.82135009765625,
+        "arena_bytes": 22937600,
+        "peak_live_bytes": 22118400,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 19923824832.0
+      },
+      "fusion": {
+        "cpus": "1",
+        "empty_us": 0.2906608581542969,
+        "checkpoint_ms": 68.33458137512207,
+        "weight_ms": 40.1695556640625,
+        "arena_ms": 5.188302993774414,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p3": {
+        "cpus": "1",
+        "empty_us": 0.2876567840576172,
+        "checkpoint_ms": 68.33458137512207,
+        "weight_ms": 45.790679931640625,
+        "arena_ms": 5.1084747314453125,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p4": {
+        "cpus": "1",
+        "empty_us": 0.33030033111572266,
+        "checkpoint_ms": 68.33458137512207,
+        "weight_ms": 46.22775840759277,
+        "arena_ms": 5.10340690612793,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31466,
+      "N1": 158476
+    },
+    "numa_after": {
+      "N0": 31466,
+      "N1": 158419
+    }
+  },
+  "640-2": {
+    "size": 640,
+    "threads": 2,
+    "cpus": [
+      1,
+      3
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 2\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 2\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 2\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 77.42631149291992,
+        "cpus": "1,3"
+      },
+      "chw32": {
+        "cpus": "1,3",
+        "empty_us": 6.670598983764648,
+        "checkpoint_ms": 77.42631149291992,
+        "weight_ms": 42.81337928771973,
+        "arena_ms": 6.135354995727539,
+        "arena_bytes": 22937600,
+        "peak_live_bytes": 22118400,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 19923824832.0
+      },
+      "fusion": {
+        "cpus": "1,3",
+        "empty_us": 6.132445335388184,
+        "checkpoint_ms": 77.42631149291992,
+        "weight_ms": 41.063209533691406,
+        "arena_ms": 5.295558929443359,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p3": {
+        "cpus": "1,3",
+        "empty_us": 6.403489112854004,
+        "checkpoint_ms": 77.42631149291992,
+        "weight_ms": 48.48011016845703,
+        "arena_ms": 5.144367218017578,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p4": {
+        "cpus": "1,3",
+        "empty_us": 6.021080017089844,
+        "checkpoint_ms": 77.42631149291992,
+        "weight_ms": 50.52463150024414,
+        "arena_ms": 5.259571075439453,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31350,
+      "N1": 156932
+    },
+    "numa_after": {
+      "N0": 31350,
+      "N1": 156713
+    }
+  },
+  "640-4": {
+    "size": 640,
+    "threads": 4,
+    "cpus": [
+      1,
+      3,
+      5,
+      7
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 4\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 4\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 4\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 76.27799415588379,
+        "cpus": "1,3,5,7"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.486863136291504,
+        "checkpoint_ms": 76.27799415588379,
+        "weight_ms": 41.091590881347656,
+        "arena_ms": 5.981327056884766,
+        "arena_bytes": 22937600,
+        "peak_live_bytes": 22118400,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 19923824832.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.555298805236816,
+        "checkpoint_ms": 76.27799415588379,
+        "weight_ms": 40.74831199645996,
+        "arena_ms": 5.073722839355469,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.517557144165039,
+        "checkpoint_ms": 76.27799415588379,
+        "weight_ms": 44.8843879699707,
+        "arena_ms": 5.071483612060547,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7",
+        "empty_us": 8.795723915100098,
+        "checkpoint_ms": 76.27799415588379,
+        "weight_ms": 48.629533767700195,
+        "arena_ms": 5.094196319580078,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31360,
+      "N1": 157526
+    },
+    "numa_after": {
+      "N0": 31360,
+      "N1": 161558
+    }
+  },
+  "640-8": {
+    "size": 640,
+    "threads": 8,
+    "cpus": [
+      1,
+      3,
+      5,
+      7,
+      9,
+      11,
+      13,
+      15
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 8\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 8\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 8\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 91.13016891479492,
+        "cpus": "1,3,5,7,9,11,13,15"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 11.545696258544922,
+        "checkpoint_ms": 91.13016891479492,
+        "weight_ms": 39.03091621398926,
+        "arena_ms": 6.1410675048828125,
+        "arena_bytes": 22937600,
+        "peak_live_bytes": 22118400,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 19923824832.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 11.71684741973877,
+        "checkpoint_ms": 91.13016891479492,
+        "weight_ms": 38.91234016418457,
+        "arena_ms": 5.446523666381836,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 14.946293830871582,
+        "checkpoint_ms": 91.13016891479492,
+        "weight_ms": 50.40792655944824,
+        "arena_ms": 5.031827926635742,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.175836563110352,
+        "checkpoint_ms": 91.13016891479492,
+        "weight_ms": 51.83268356323242,
+        "arena_ms": 5.212013244628906,
+        "arena_bytes": 20480000,
+        "peak_live_bytes": 19660800,
+        "input_bytes": 52428800,
+        "avoided_copy_bytes": 89292800,
+        "useful_flops": 19923824832.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31174,
+      "N1": 159239
+    },
+    "numa_after": {
+      "N0": 31174,
+      "N1": 159272
+    }
+  },
+  "1024-1": {
+    "size": 1024,
+    "threads": 1,
+    "cpus": [
+      1
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 1\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 1\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 1\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 76.17505836486816,
+        "cpus": "1"
+      },
+      "chw32": {
+        "cpus": "1",
+        "empty_us": 0.3621959686279297,
+        "checkpoint_ms": 76.17505836486816,
+        "weight_ms": 41.629722595214844,
+        "arena_ms": 14.004501342773438,
+        "arena_bytes": 58720256,
+        "peak_live_bytes": 56623104,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 51373019328.0
+      },
+      "fusion": {
+        "cpus": "1",
+        "empty_us": 0.34462928771972656,
+        "checkpoint_ms": 76.17505836486816,
+        "weight_ms": 41.11815643310547,
+        "arena_ms": 12.658357620239258,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p3": {
+        "cpus": "1",
+        "empty_us": 0.3612041473388672,
+        "checkpoint_ms": 76.17505836486816,
+        "weight_ms": 49.715925216674805,
+        "arena_ms": 12.628732681274414,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p4": {
+        "cpus": "1",
+        "empty_us": 0.3497886657714844,
+        "checkpoint_ms": 76.17505836486816,
+        "weight_ms": 53.457563400268555,
+        "arena_ms": 12.503726959228516,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31390,
+      "N1": 247486
+    },
+    "numa_after": {
+      "N0": 31390,
+      "N1": 248621
+    }
+  },
+  "1024-2": {
+    "size": 1024,
+    "threads": 2,
+    "cpus": [
+      1,
+      3
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 2\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 2\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 2\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 72.58389282226562,
+        "cpus": "1,3"
+      },
+      "chw32": {
+        "cpus": "1,3",
+        "empty_us": 5.636296272277832,
+        "checkpoint_ms": 72.58389282226562,
+        "weight_ms": 39.43052673339844,
+        "arena_ms": 13.671566009521484,
+        "arena_bytes": 58720256,
+        "peak_live_bytes": 56623104,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 51373019328.0
+      },
+      "fusion": {
+        "cpus": "1,3",
+        "empty_us": 5.664548873901367,
+        "checkpoint_ms": 72.58389282226562,
+        "weight_ms": 37.47292709350586,
+        "arena_ms": 12.285228729248047,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p3": {
+        "cpus": "1,3",
+        "empty_us": 5.665497779846191,
+        "checkpoint_ms": 72.58389282226562,
+        "weight_ms": 45.767757415771484,
+        "arena_ms": 12.36259651184082,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p4": {
+        "cpus": "1,3",
+        "empty_us": 6.122045516967773,
+        "checkpoint_ms": 72.58389282226562,
+        "weight_ms": 47.546194076538086,
+        "arena_ms": 12.364013671875,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31174,
+      "N1": 247233
+    },
+    "numa_after": {
+      "N0": 31174,
+      "N1": 249260
+    }
+  },
+  "1024-4": {
+    "size": 1024,
+    "threads": 4,
+    "cpus": [
+      1,
+      3,
+      5,
+      7
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 4\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 4\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 4\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 78.53931045532227,
+        "cpus": "1,3,5,7"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.9984283447265625,
+        "checkpoint_ms": 78.53931045532227,
+        "weight_ms": 39.83285903930664,
+        "arena_ms": 13.51456069946289,
+        "arena_bytes": 58720256,
+        "peak_live_bytes": 56623104,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 51373019328.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.987608909606934,
+        "checkpoint_ms": 78.53931045532227,
+        "weight_ms": 39.01242446899414,
+        "arena_ms": 11.828527450561523,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.982048988342285,
+        "checkpoint_ms": 78.53931045532227,
+        "weight_ms": 48.58529853820801,
+        "arena_ms": 11.863710403442383,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.922472953796387,
+        "checkpoint_ms": 78.53931045532227,
+        "weight_ms": 49.7747917175293,
+        "arena_ms": 12.503362655639648,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31029,
+      "N1": 250333
+    },
+    "numa_after": {
+      "N0": 31029,
+      "N1": 248568
+    }
+  },
+  "1024-8": {
+    "size": 1024,
+    "threads": 8,
+    "cpus": [
+      1,
+      3,
+      5,
+      7,
+      9,
+      11,
+      13,
+      15
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 8\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 8\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 8\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 131.44477081298828,
+        "cpus": "1,3,5,7,9,11,13,15"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.085957527160645,
+        "checkpoint_ms": 131.44477081298828,
+        "weight_ms": 41.94567108154297,
+        "arena_ms": 13.12673568725586,
+        "arena_bytes": 58720256,
+        "peak_live_bytes": 56623104,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 51373019328.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.470817565917969,
+        "checkpoint_ms": 131.44477081298828,
+        "weight_ms": 40.33906936645508,
+        "arena_ms": 12.641014099121094,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.21099853515625,
+        "checkpoint_ms": 131.44477081298828,
+        "weight_ms": 47.949636459350586,
+        "arena_ms": 12.436725616455078,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.135229110717773,
+        "checkpoint_ms": 131.44477081298828,
+        "weight_ms": 48.69075393676758,
+        "arena_ms": 12.231222152709961,
+        "arena_bytes": 52428800,
+        "peak_live_bytes": 50331648,
+        "input_bytes": 134217728,
+        "avoided_copy_bytes": 228589568,
+        "useful_flops": 51373019328.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31204,
+      "N1": 244888
+    },
+    "numa_after": {
+      "N0": 31222,
+      "N1": 245291
+    }
+  },
+  "2048-1": {
+    "size": 2048,
+    "threads": 1,
+    "cpus": [
+      0
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 1\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 1\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 1\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 64.2621078491211,
+        "cpus": "0"
+      },
+      "chw32": {
+        "cpus": "0",
+        "empty_us": 0.2879476547241211,
+        "checkpoint_ms": 64.2621078491211,
+        "weight_ms": 44.177690505981445,
+        "arena_ms": 52.62937355041504,
+        "arena_bytes": 234881024,
+        "peak_live_bytes": 226492416,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 206727352512.0
+      },
+      "fusion": {
+        "cpus": "0",
+        "empty_us": 0.3571891784667969,
+        "checkpoint_ms": 64.2621078491211,
+        "weight_ms": 37.37748146057129,
+        "arena_ms": 46.678165435791016,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p3": {
+        "cpus": "0",
+        "empty_us": 0.2919340133666992,
+        "checkpoint_ms": 64.2621078491211,
+        "weight_ms": 44.862239837646484,
+        "arena_ms": 47.16386032104492,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p4": {
+        "cpus": "0",
+        "empty_us": 0.28627872467041016,
+        "checkpoint_ms": 64.2621078491211,
+        "weight_ms": 46.36013984680176,
+        "arena_ms": 47.53782653808594,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      }
+    },
+    "numa_warm": {
+      "N0": 669646,
+      "N1": 1106
+    },
+    "numa_after": {
+      "N0": 669679,
+      "N1": 1106
+    }
+  },
+  "2048-2": {
+    "size": 2048,
+    "threads": 2,
+    "cpus": [
+      0,
+      2
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 2\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 2\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 2\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 81.6551570892334,
+        "cpus": "0,2"
+      },
+      "chw32": {
+        "cpus": "0,2",
+        "empty_us": 5.803275108337402,
+        "checkpoint_ms": 81.6551570892334,
+        "weight_ms": 53.765743255615234,
+        "arena_ms": 63.55433464050293,
+        "arena_bytes": 234881024,
+        "peak_live_bytes": 226492416,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 206727352512.0
+      },
+      "fusion": {
+        "cpus": "0,2",
+        "empty_us": 6.268787384033203,
+        "checkpoint_ms": 81.6551570892334,
+        "weight_ms": 53.98127365112305,
+        "arena_ms": 56.80693244934082,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p3": {
+        "cpus": "0,2",
+        "empty_us": 6.305408477783203,
+        "checkpoint_ms": 81.6551570892334,
+        "weight_ms": 64.26499366760254,
+        "arena_ms": 55.39703369140625,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p4": {
+        "cpus": "0,2",
+        "empty_us": 6.488666534423828,
+        "checkpoint_ms": 81.6551570892334,
+        "weight_ms": 70.0856761932373,
+        "arena_ms": 54.33314323425293,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      }
+    },
+    "numa_warm": {
+      "N0": 660244,
+      "N1": 1111
+    },
+    "numa_after": {
+      "N0": 660273,
+      "N1": 1113
+    }
+  },
+  "2048-4": {
+    "size": 2048,
+    "threads": 4,
+    "cpus": [
+      1,
+      3,
+      5,
+      7
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 4\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 4\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 4\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 75.39686393737793,
+        "cpus": "1,3,5,7"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.430882453918457,
+        "checkpoint_ms": 75.39686393737793,
+        "weight_ms": 41.473567962646484,
+        "arena_ms": 52.480695724487305,
+        "arena_bytes": 234881024,
+        "peak_live_bytes": 226492416,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 206727352512.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.440905570983887,
+        "checkpoint_ms": 75.39686393737793,
+        "weight_ms": 38.8070011138916,
+        "arena_ms": 47.365732192993164,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.446179389953613,
+        "checkpoint_ms": 75.39686393737793,
+        "weight_ms": 48.044151306152344,
+        "arena_ms": 48.26394844055176,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7",
+        "empty_us": 7.410593032836914,
+        "checkpoint_ms": 75.39686393737793,
+        "weight_ms": 49.5722713470459,
+        "arena_ms": 47.19081687927246,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31171,
+      "N1": 632843
+    },
+    "numa_after": {
+      "N0": 31173,
+      "N1": 632871
+    }
+  },
+  "2048-8": {
+    "size": 2048,
+    "threads": 8,
+    "cpus": [
+      1,
+      3,
+      5,
+      7,
+      9,
+      11,
+      13,
+      15
+    ],
+    "torch": "2.6.0+cpu",
+    "opencv": "5.1.0",
+    "torch_parallel": "ATen/Parallel:\n\tat::get_num_threads() : 8\n\tat::get_num_interop_threads() : 16\nOpenMP 201511 (a.k.a. OpenMP 4.5)\n\tomp_get_max_threads() : 8\nIntel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications\n\tmkl_get_max_threads() : 8\nIntel(R) MKL-DNN v3.5.3 (Git Hash 66f0cb9eb66affd2da3bf5f8d897376f04aae6af)\nstd::thread::hardware_concurrency() : 32\nEnvironment variables:\n\tOMP_NUM_THREADS : 1\n\tMKL_NUM_THREADS : [not set]\nATen parallel backend: OpenMP\n",
+    "torch_interop_threads": 16,
+    "mkldnn_enabled": true,
+    "startup": {
+      "torch": {
+        "checkpoint_ms": 113.1483211517334,
+        "cpus": "1,3,5,7,9,11,13,15"
+      },
+      "chw32": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.685351371765137,
+        "checkpoint_ms": 113.1483211517334,
+        "weight_ms": 42.93949508666992,
+        "arena_ms": 53.123321533203125,
+        "arena_bytes": 234881024,
+        "peak_live_bytes": 226492416,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 0,
+        "useful_flops": 206727352512.0
+      },
+      "fusion": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.736225128173828,
+        "checkpoint_ms": 113.1483211517334,
+        "weight_ms": 38.409955978393555,
+        "arena_ms": 47.67917442321777,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p3": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.700657844543457,
+        "checkpoint_ms": 113.1483211517334,
+        "weight_ms": 48.64763259887695,
+        "arena_ms": 47.42675590515137,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      },
+      "p4": {
+        "cpus": "1,3,5,7,9,11,13,15",
+        "empty_us": 12.803654670715332,
+        "checkpoint_ms": 113.1483211517334,
+        "weight_ms": 51.85018730163574,
+        "arena_ms": 47.75883483886719,
+        "arena_bytes": 209715200,
+        "peak_live_bytes": 201326592,
+        "input_bytes": 536870912,
+        "avoided_copy_bytes": 914358272,
+        "useful_flops": 206727352512.0
+      }
+    },
+    "numa_warm": {
+      "N0": 31288,
+      "N1": 640236
+    },
+    "numa_after": {
+      "N0": 31288,
+      "N1": 640266
+    }
+  }
+}

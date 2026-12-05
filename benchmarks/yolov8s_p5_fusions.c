@@ -127,7 +127,7 @@ static int split_only(int side, int threads) {
             }
             times[fused]=(ms()-start)/repeats;
         }
-        printf("%d,%d,zero_copy_split,%d,%.9f,%.9f,%zu,%zu\\n",side,threads,i,
+        printf("%d,%d,zero_copy_split,%d,%.9f,%.9f,%zu,%zu\n",side,threads,i,
                times[1],times[0],2*count*sizeof(float),count*sizeof(float));
     }
     _mm_free(input); _mm_free(copy);

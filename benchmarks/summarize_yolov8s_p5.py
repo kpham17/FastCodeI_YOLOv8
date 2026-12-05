@@ -147,6 +147,9 @@ def main():
         write(args.out/"graph-flag-samples.csv",
               [dict(size=p.parent.name.split("-")[1],**r)
                for p in sorted(args.ablations.glob("flags-*/samples.csv")) for r in read(p)])
+        write(args.out/"graph-flag-profiles.csv",
+              [dict(size=p.parent.name.split("-")[1],**r)
+               for p in sorted(args.ablations.glob("flags-*/profile.csv")) for r in read(p)])
     if args.operators:
         rows = [r for p in sorted(args.operators.glob("*-core-packed.csv")) for r in read(p)]
         write(args.out/"operator-samples.csv", rows)
