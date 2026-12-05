@@ -59,13 +59,13 @@ static int test_silu(void)
 
 static int test_conv_1x1(void)
 {
-    /* Width is divisible by 4; output channels match the 4x24 kernel. */
+    /* Four pixels and 32 channels exercise the AVX-512 packed remainder. */
     const int H = 1, W = 4, IC = 32, OC = 32;
     const int pixels = H * W;
     float *input = (float *)_mm_malloc(
-        (size_t)pixels * IC * sizeof(float), 32);
+        (size_t)pixels * IC * sizeof(float), 64);
     float *kernel = (float *)_mm_malloc(
-        (size_t)IC * OC * sizeof(float), 32);
+        (size_t)IC * OC * sizeof(float), 64);
 
     CHECK(input != NULL && kernel != NULL, "allocate 1x1 convolution inputs");
 
@@ -74,7 +74,8 @@ static int test_conv_1x1(void)
 
 
     float *packed_kernel = kernel_pack(kernel, IC, OC);      
-    float *actual = conv_1x1(input, H, W, IC, kernel, OC);
+    CHECK(packed_kernel != NULL, "allocate packed 1x1 convolution weights");
+    float *actual = conv_1x1(input, H, W, IC, packed_kernel, OC);
     CHECK(actual != NULL, "conv_1x1 returned NULL");
 
 
@@ -93,6 +94,7 @@ static int test_conv_1x1(void)
     printf("Conv 1x1 done \n");
 
     _mm_free(actual);
+    _mm_free(packed_kernel);
     _mm_free(kernel);
     _mm_free(input);
     return 0;
