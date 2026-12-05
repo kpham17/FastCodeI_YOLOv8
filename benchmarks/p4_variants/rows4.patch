@@ -1,0 +1,13 @@
+--- a/include/fused_conv.h
++++ b/include/fused_conv.h
+@@ -641,7 +641,9 @@
+     // Starting later strips at 1 mod 6 avoids losing a tile to edge handling.
+     const int num_strips = out_W == 1 ? 1 : (out_W + w_strip - 2) / w_strip;
+     // Bound each worker's partial-output footprint. Keep the serial strip.
+-    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : 8) : out_H;
++    const bool short_rows = num_threads > 1 && stride == 1 && out_W > 1
++        && out_W <= 128 && out_blocks < num_threads;
++    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : short_rows ? 4 : 8) : out_H;
+     const int row_tiles = (out_H + row_tile - 1) / row_tile;
+     const int tasks_per_block = num_strips * row_tiles;
+     const int total_tasks = out_blocks * tasks_per_block;

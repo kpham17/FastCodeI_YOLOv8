@@ -1,0 +1,5 @@
+Performance counter stats for 'system wide':
+
+   <not supported> MiB  uncore_imc_0/cas_count_read/u
+
+       0.502871544 seconds time elapsed

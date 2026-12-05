@@ -1,0 +1,102 @@
+Compiler and topology
+gcc (GCC) 8.5.0 20210514 (Red Hat 8.5.0-28)
+Copyright (C) 2018 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+Architecture:        x86_64
+CPU op-mode(s):      32-bit, 64-bit
+Byte Order:          Little Endian
+CPU(s):              32
+On-line CPU(s) list: 0-31
+Thread(s) per core:  2
+Core(s) per socket:  8
+Socket(s):           2
+NUMA node(s):        2
+Vendor ID:           GenuineIntel
+CPU family:          6
+Model:               85
+Model name:          Intel(R) Xeon(R) Silver 4208 CPU @ 2.10GHz
+Stepping:            7
+CPU MHz:             2499.929
+CPU max MHz:         3200.0000
+CPU min MHz:         800.0000
+BogoMIPS:            4200.00
+Virtualization:      VT-x
+L1d cache:           32K
+L1i cache:           32K
+L2 cache:            1024K
+L3 cache:            11264K
+NUMA node0 CPU(s):   0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30
+NUMA node1 CPU(s):   1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31
+Flags:               fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb cat_l3 cdp_l3 invpcid_single intel_ppin ssbd mba ibrs ibpb stibp ibrs_enhanced tpr_shadow vnmi flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid cqm mpx rdt_a avx512f avx512dq rdseed adx smap clflushopt clwb intel_pt avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local dtherm ida arat pln pts pku ospke avx512_vnni md_clear flush_l1d arch_capabilities
+Benchmark inputs
+1f47a78bf100391c2a140b7ac73a1caae18c32779be7d310658112f7ac9aa78a  yolov8s.pt
+7d79fe21c1d99d19d058bd3ff26bb91d23899a8019077b80e12ed7ee17b2f516  yolov8s.weights
+c02019c4979c191eb739ddd944445ef408dad5679acab6fd520ef9d434bfbc63  bus.jpg
+Additional correctness inputs
+1f47a78bf100391c2a140b7ac73a1caae18c32779be7d310658112f7ac9aa78a  yolov8s.pt
+7d79fe21c1d99d19d058bd3ff26bb91d23899a8019077b80e12ed7ee17b2f516  yolov8s.weights
+c02019c4979c191eb739ddd944445ef408dad5679acab6fd520ef9d434bfbc63  bus.jpg
+16d73869e3267a7d4ed00de8e860833bd1657c1b252e94c0c348277adc7b6edb  zidane.jpg
+9c031d80a1c52da5eca790db896baffec6a7e52bf786cdb7bbfca5c7f880e6a1  fruits.jpg
+Paired source hashes
+baseline	6b433f821b1e4d665da55097c647dca8e256a018
+baseline	ff00fc877c6f94f2a6327ede316683cc5165f3a0a31af8c08be0f8ace7cfdf8e	inference/yolov8s.c
+baseline	b2bb59f90ec6d04b34434f0648698c6d468a1793fac35dd5e7b7278f4834c5ed	kernels/batchnorm_maxpool_skeleton.c
+baseline	5d38a7e40e61ae7beb938f68127bb94c5565c19b4e295bf20bfc4cafd4618471	kernels/chunk_nhwc.c
+baseline	ad7422ee6d37c7307ba8aa06a63b77ec4da7eeefa88c5b14e215d1e03661c5c4	kernels/chw32_conv.c
+baseline	17cb849714e6a1fab3581623fbfe14cf308dbd7f10d69c31e34d30b4b50a9353	kernels/chw32_memory.c
+baseline	f394237d09bbe0c4e01b450dcd0de3e9f7230d34569afda06b356e8070ec12cb	kernels/fused_upconcat.c
+baseline	0b37fffcf135be92df035f4401a262708f53073bb6e323de9c73e4b0e75bcc41	kernels/memory_kernels_internal.h
+baseline	1bdfef6b5b7a832702b1ba7efc017a6abb555941cb0b786dfb58a71e5d09a822	kernels/residual_add.c
+baseline	d35a0ae67129832282123ac09e9eb2e21e0fc4008b9fc74c9d7635f98eade956	kernels/universal_concat.c
+baseline	3a14b8034e49e5381b31aae01e82219c1af5ea00c6cc7c85bb378cfb14782ffd	include/batchnorm.h
+baseline	4e5ddd3fd9151580c6fe61b2d7330454ec20595c3c937c3528c040ca8eea511f	include/chunk_nhwc.h
+baseline	0862f7a2b992fdc6de8b70f8c35c25ed0256c9d1c13c0634aa570d39a0c7e583	include/chw32.h
+baseline	09f96958f88d9ba453fb7fbb0fa471a0dfc5b05c21d802799f2fbe336723175e	include/conv2D.h
+baseline	a86bc0879881d1f8a92537ad198ecd1fbcf171c603525d235415bc2b3eb848cc	include/conv2D_newest.h
+baseline	b4b6d602d3f73c52d500982761c3aea9df56a1a68f0e3ca29d967b4419f70a3d	include/conv2D_nhwc.h
+baseline	081d500c3d5dedfef0ebe32b728cf916f98d88cfc001901b78a6d2a2ebf3bf34	include/conv2D_threaded_L1.h
+baseline	da7ddea8f5ef202da5596c31eea144754297d783275d9eea4525a433872064bd	include/conv_layer.h
+baseline	da25dd15e052d1d76877fb01183f8453f8c86db56f2de985e56f5809d566ba7f	include/fused_conv.h
+baseline	b23f72e438094a54d2e1f581d16fca7436c2d876f70fe2003faf332330aa4224	include/fused_conv2d_bn_threaded_L1.h
+baseline	f0d6f7a30774cbb1fd8ceb6c0f22450f00893b9d82568c2e98dea5b7980c7396	include/fused_upconcat.h
+baseline	31f1ea5391d9e8c5cece855a7e9d8fb3bb1545cb85a418875a15d0b2dd109138	include/maxpool.h
+baseline	662db08816b7b9a7ec819cef02682e8633b528e9aa582b39a10dbe3ff3c0f878	include/memory_layout.h
+baseline	df46a1a8ba65dd1dae0eae2217a95ab5634654d75c24f102d7e2b53eea38190a	include/mmm_4x24.h
+baseline	a533fea3575d57fc6d60cbbfa28d1823b1084521932c2149ea820535484e81b3	include/mmm_4x48.h
+baseline	fc335a34db8aa05df557ce2aa39c2d353374ebda0e355189cf364ff3a0237772	include/residual_add.h
+baseline	1d65daa46c8f9f8a333ac7e189eaee9f54b1f7c669a8d2f0bc315c1d0f529ea0	include/silu.h
+baseline	37c1e3909da0089499263301bcb942f1bec4f4330b1a13e514d229230cd9ded0	include/silu_v2.h
+baseline	b3612ed2b6384136edb64d29d3e6f2bfffd83f7d7a642768b032b01c12f46da2	include/universal_concat.h
+baseline	08c127314a951a3578006029f98652f1f1c3b60b00bfffcc7360ebba225de28e	include/yolov8s.h
+weighted4	ff00fc877c6f94f2a6327ede316683cc5165f3a0a31af8c08be0f8ace7cfdf8e	inference/yolov8s.c
+weighted4	b2bb59f90ec6d04b34434f0648698c6d468a1793fac35dd5e7b7278f4834c5ed	kernels/batchnorm_maxpool_skeleton.c
+weighted4	5d38a7e40e61ae7beb938f68127bb94c5565c19b4e295bf20bfc4cafd4618471	kernels/chunk_nhwc.c
+weighted4	ad7422ee6d37c7307ba8aa06a63b77ec4da7eeefa88c5b14e215d1e03661c5c4	kernels/chw32_conv.c
+weighted4	17cb849714e6a1fab3581623fbfe14cf308dbd7f10d69c31e34d30b4b50a9353	kernels/chw32_memory.c
+weighted4	f394237d09bbe0c4e01b450dcd0de3e9f7230d34569afda06b356e8070ec12cb	kernels/fused_upconcat.c
+weighted4	0b37fffcf135be92df035f4401a262708f53073bb6e323de9c73e4b0e75bcc41	kernels/memory_kernels_internal.h
+weighted4	1bdfef6b5b7a832702b1ba7efc017a6abb555941cb0b786dfb58a71e5d09a822	kernels/residual_add.c
+weighted4	d35a0ae67129832282123ac09e9eb2e21e0fc4008b9fc74c9d7635f98eade956	kernels/universal_concat.c
+weighted4	3a14b8034e49e5381b31aae01e82219c1af5ea00c6cc7c85bb378cfb14782ffd	include/batchnorm.h
+weighted4	4e5ddd3fd9151580c6fe61b2d7330454ec20595c3c937c3528c040ca8eea511f	include/chunk_nhwc.h
+weighted4	0862f7a2b992fdc6de8b70f8c35c25ed0256c9d1c13c0634aa570d39a0c7e583	include/chw32.h
+weighted4	09f96958f88d9ba453fb7fbb0fa471a0dfc5b05c21d802799f2fbe336723175e	include/conv2D.h
+weighted4	a86bc0879881d1f8a92537ad198ecd1fbcf171c603525d235415bc2b3eb848cc	include/conv2D_newest.h
+weighted4	b4b6d602d3f73c52d500982761c3aea9df56a1a68f0e3ca29d967b4419f70a3d	include/conv2D_nhwc.h
+weighted4	081d500c3d5dedfef0ebe32b728cf916f98d88cfc001901b78a6d2a2ebf3bf34	include/conv2D_threaded_L1.h
+weighted4	da7ddea8f5ef202da5596c31eea144754297d783275d9eea4525a433872064bd	include/conv_layer.h
+weighted4	3fd2c86521cc4da1b1f36de7b2ea8d0b8eac0aadefc3072036d5c4ccc27c8977	include/fused_conv.h
+weighted4	b23f72e438094a54d2e1f581d16fca7436c2d876f70fe2003faf332330aa4224	include/fused_conv2d_bn_threaded_L1.h
+weighted4	f0d6f7a30774cbb1fd8ceb6c0f22450f00893b9d82568c2e98dea5b7980c7396	include/fused_upconcat.h
+weighted4	31f1ea5391d9e8c5cece855a7e9d8fb3bb1545cb85a418875a15d0b2dd109138	include/maxpool.h
+weighted4	662db08816b7b9a7ec819cef02682e8633b528e9aa582b39a10dbe3ff3c0f878	include/memory_layout.h
+weighted4	df46a1a8ba65dd1dae0eae2217a95ab5634654d75c24f102d7e2b53eea38190a	include/mmm_4x24.h
+weighted4	a533fea3575d57fc6d60cbbfa28d1823b1084521932c2149ea820535484e81b3	include/mmm_4x48.h
+weighted4	fc335a34db8aa05df557ce2aa39c2d353374ebda0e355189cf364ff3a0237772	include/residual_add.h
+weighted4	1d65daa46c8f9f8a333ac7e189eaee9f54b1f7c669a8d2f0bc315c1d0f529ea0	include/silu.h
+weighted4	37c1e3909da0089499263301bcb942f1bec4f4330b1a13e514d229230cd9ded0	include/silu_v2.h
+weighted4	b3612ed2b6384136edb64d29d3e6f2bfffd83f7d7a642768b032b01c12f46da2	include/universal_concat.h
+weighted4	08c127314a951a3578006029f98652f1f1c3b60b00bfffcc7360ebba225de28e	include/yolov8s.h

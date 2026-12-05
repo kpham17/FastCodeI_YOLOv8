@@ -6,6 +6,7 @@
 #include <omp.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // ============================================================================
 // Hoisted 256-bit AVX2 Taylor SiLU Constants & Contiguous 32-Float Store Helper
@@ -614,6 +615,45 @@ static inline __attribute__((always_inline)) void fused_conv_3x3_strip_chw32(
     }
 }
 
+// Candidate: divide valid stride-one tap work while keeping contiguous tasks.
+static inline int chw32_tap_prefix(int output_count, int extent) {
+    return 3 * output_count - (output_count != 0) - (output_count == extent);
+}
+
+static inline int64_t chw32_3x3_work_prefix(int task, int h, int w, int w_strip,
+                                           int row_tile, int row_tiles, int per_block) {
+    const int strip = task % per_block / row_tiles;
+    const int x = strip ? 1 + strip * w_strip : 0;
+    const int x_end = 1 + (strip + 1) * w_strip < w ? 1 + (strip + 1) * w_strip : w;
+    const int y = task % row_tiles * row_tile;
+    const int x_before = chw32_tap_prefix(x, w);
+    const int x_inside = chw32_tap_prefix(x_end, w) - x_before;
+    const int y_all = chw32_tap_prefix(h, h);
+    return ((int64_t)(task / per_block) * chw32_tap_prefix(w, w) + x_before) * y_all
+        + (int64_t)x_inside * chw32_tap_prefix(y, h);
+}
+
+static inline int chw32_3x3_partition(int worker, int threads, int tasks,
+                                     int h, int w, int w_strip, int row_tile,
+                                     int row_tiles, int per_block) {
+    if (worker == 0) return 0;
+    if (worker == threads) return tasks;
+    const int64_t total = (int64_t)(tasks / per_block) *
+        chw32_tap_prefix(h, h) * chw32_tap_prefix(w, w);
+    const int64_t target = total / threads * worker + total % threads * worker / threads;
+    int low = 0, high = tasks;
+    while (high - low > 1) {
+        const int mid = low + (high - low) / 2;
+        const int64_t prefix = chw32_3x3_work_prefix(mid, h, w, w_strip,
+                                                   row_tile, row_tiles, per_block);
+        if (prefix < target) low = mid;
+        else high = mid;
+    }
+    const int64_t a = chw32_3x3_work_prefix(low, h, w, w_strip, row_tile, row_tiles, per_block);
+    const int64_t b = chw32_3x3_work_prefix(high, h, w, w_strip, row_tile, row_tiles, per_block);
+    return target - a <= b - target ? low : high;
+}
+
 void fused_conv_3x3_kernel_chw32(
     const float* __restrict__ input,
     int H, int W, int input_C,
@@ -641,7 +681,9 @@ void fused_conv_3x3_kernel_chw32(
     // Starting later strips at 1 mod 6 avoids losing a tile to edge handling.
     const int num_strips = out_W == 1 ? 1 : (out_W + w_strip - 2) / w_strip;
     // Bound each worker's partial-output footprint. Keep the serial strip.
-    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : 8) : out_H;
+    const bool balance = num_threads > 1 && stride == 1 && out_W > 1
+        && out_W <= 128 && out_blocks < num_threads;
+    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : balance ? 4 : 8) : out_H;
     const int row_tiles = (out_H + row_tile - 1) / row_tile;
     const int tasks_per_block = num_strips * row_tiles;
     const int total_tasks = out_blocks * tasks_per_block;
@@ -653,8 +695,15 @@ void fused_conv_3x3_kernel_chw32(
 
         const int base_chunk = total_tasks / nthreads;
         const int remainder  = total_tasks % nthreads;
-        const int task_start = tid * base_chunk + (tid < remainder ? tid : remainder);
-        const int task_end   = task_start + base_chunk + (tid < remainder ? 1 : 0);
+        const int nominal = tid * base_chunk + (tid < remainder ? tid : remainder);
+        const int task_start = balance
+            ? chw32_3x3_partition(tid, nthreads, total_tasks, out_H, out_W, w_strip,
+                                  row_tile, row_tiles, tasks_per_block)
+            : nominal;
+        const int task_end = balance
+            ? chw32_3x3_partition(tid + 1, nthreads, total_tasks, out_H, out_W, w_strip,
+                                  row_tile, row_tiles, tasks_per_block)
+            : nominal + base_chunk + (tid < remainder ? 1 : 0);
 
         for (int task = task_start; task < task_end; ++task) {
             const int ob = task / tasks_per_block;

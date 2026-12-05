@@ -1,0 +1,14 @@
+SiLU done
+Conv 1x1 done
+Conv 3x3 done
+All enabled correctness tests passed.
+P3 test_correctness.x exit 0
+PASS: 160 scalar-reference cases, copied-chunk equivalence, input immutability, 12 invalid-argument cases
+P3 test_conv_strided.x exit 0
+SiLU done
+Conv 1x1 done
+Conv 3x3 done
+All enabled correctness tests passed.
+P4 test_correctness.x exit 0
+PASS: 160 scalar-reference cases, copied-chunk equivalence, input immutability, 12 invalid-argument cases
+P4 test_conv_strided.x exit 0
