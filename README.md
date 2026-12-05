@@ -59,6 +59,11 @@ comparison-equivalent/core-cycle peak. The benchmark also reports the
 comparison-equivalent count per TSC cycle; this is an effective FLOP-like
 number, not literal arithmetic FLOPs, and its peak varies with the
 core-frequency/TSC ratio.
+For multithreaded throughput of the same isolated AVX-512 tile, use
+`make benchmark-maxpool` with `MAXPOOL_THREADS` and `MAXPOOL_CPUS` set. This
+runs independent tiles per worker; it does not make the full `fast_maxpool2d`
+API multithreaded. See
+[the maxpool benchmark results](docs/maxpool_threaded_benchmark.md).
 The benchmark also compares the intrinsic 8-way unrolled path with an
 experimental inline-assembly no-copy path. The no-copy path loads each input
 directly into its result register before the FMA; keeping multiple copies of

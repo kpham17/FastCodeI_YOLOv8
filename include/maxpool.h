@@ -3,6 +3,7 @@
 
 #include <immintrin.h>
 #include <math.h>
+#include <stddef.h>
 
 /*
  * CHW16 storage is [N][ceil(C / 16)][H][W][16].  The channel block is the

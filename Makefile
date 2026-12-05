@@ -8,7 +8,7 @@ KERNEL_LIB = kernels/libfastkernels.so
 KERNEL_SRC = kernels/batchnorm_maxpool_skeleton.c
 KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
 
-.PHONY: all test kernels benchmark-strided benchmark-kernels benchmark-libtorch benchmark-fused check-upconcat benchmark-upconcat clean
+.PHONY: all test kernels benchmark-strided benchmark-kernels benchmark-libtorch benchmark-fused benchmark-maxpool check-upconcat benchmark-upconcat clean
 
 all: $(TEST_BIN)
 
@@ -42,6 +42,14 @@ $(KERNEL_LIB): $(KERNEL_SRC) $(KERNEL_HEADERS)
 benchmark-kernels: benchmark_batchnorm_maxpool.x
 	taskset -c $${KERNEL_CPU:-0} ./benchmark_batchnorm_maxpool.x $${KERNEL_CPU:-0}
 
+benchmark_maxpool_threaded.x: benchmarks/bench_maxpool_threaded.c include/maxpool.h
+	$(CC) $(CFLAGS) -fopenmp -o $@ $< $(LDLIBS)
+
+benchmark-maxpool: benchmark_maxpool_threaded.x
+	OMP_PROC_BIND=true OMP_PLACES=cores OMP_DYNAMIC=false OMP_WAIT_POLICY=PASSIVE \
+		taskset -c $${MAXPOOL_CPUS:-0} ./benchmark_maxpool_threaded.x \
+		$${MAXPOOL_THREADS:-1} $${MAXPOOL_REPEATS:-10000}
+
 TORCH_DIR ?= .venv/lib/python3.6/site-packages/torch
 TORCH_CXXFLAGS = -std=c++14 -O3 -D_GLIBCXX_USE_CXX11_ABI=0 \
 	-I$(TORCH_DIR)/include -I$(TORCH_DIR)/include/torch/csrc/api/include
@@ -71,6 +79,7 @@ test: $(TEST_BIN)
 clean:
 	rm -f $(TEST_BIN) benchmark_conv_strided.x benchmark_batchnorm_maxpool.x \
 		benchmark_libtorch_kernels.x benchmark_fused_conv_bn.x \
+		benchmark_maxpool_threaded.x \
 		$(KERNEL_LIB) $(CHUNK_OBJ) $(CHUNK_LIB) $(CHUNK_TEST_BIN)
 
 # Materialized NHWC channel halves; ece020 AVX2 / AVX-512F target.
