@@ -14,20 +14,6 @@
 
 #include "chw32.h"
 #include "chw32_workloads.h"
-#include "batchnorm.h"
-#include "maxpool.h"
-#include "residual_add.h"
-#include "universal_concat.h"
-#include "fused_upconcat.h"
-#include "silu.h"
-
-#ifdef WITH_MAIN_CONV
-void original_fused_1x1(const float *,int,int,int,const float *,const float *,
-                        const float *,int,float *,int);
-void original_fused_3x3(const float *,int,int,int,const float *,const float *,
-                        const float *,int,int,float *,int);
-#endif
-
 typedef struct {
     const workload *w;
     int h, oh, out_c, k;
@@ -142,35 +128,11 @@ static void weights(fixture *f, int dense) {
     chw32_pack_weights(f->raw,ci,co,f->k,f->weights);
 }
 
-static void run(fixture *f, int t, int old) {
+static void run(fixture *f, int t) {
     const int h=f->h, c=f->w->ci, co=f->w->co;
     const size_t p=(size_t)h*h;
     const float *in=f->in, *skip=f->skip;
     float *out=f->out;
-    if (old) {
-        switch (f->w->op) {
-#ifdef WITH_MAIN_CONV
-        case F1: original_fused_1x1(in,h,h,c,f->weights,f->scale,f->shift,co,out,t); break;
-        case F3: original_fused_3x3(in,h,h,chw32_channels(c),f->weights,f->scale,
-                                    f->shift,co,f->w->stride,out,t); break;
-#endif
-        case SILU: taylor_SILU(in,h,h,c,out); break;
-        case CONCAT: {
-            universal_concat_view v[4];
-            for (int i=0;i<f->w->views;++i)
-                v[i]=(universal_concat_view){f->in_views[i].data,(size_t)f->in_views[i].channels,
-                                            p*f->in_views[i].channels};
-            f->status=universal_concat_f32(v,f->w->views,out,f->no,1,h,h);
-            break;
-        }
-        case UPCAT: f->status=fused_upconcat_f32(in,f->ni,skip,f->skip_n,out,f->no,h,h,c,co); break;
-        case ADD: f->status=residual_add(out,f->no,in,f->ni,skip,f->skip_n,h,h,c); break;
-        case BN: f->status=fast_batchnorm_apply_unrolled_nocopy(in,out,1,h,h,c,f->scale,f->shift); break;
-        case POOL: f->status=fast_maxpool2d(in,out,1,h,h,c,5,5,1,1,2,2); break;
-        default: fail("original timing unavailable",f->w->name);
-        }
-        return;
-    }
     switch (f->w->op) {
     case F1: case F3: case C1: case C3:
         chw32_conv(in,h,h,c,f->weights,co,f->k,f->w->stride,
@@ -185,17 +147,6 @@ static void run(fixture *f, int t, int old) {
     case UPCAT: chw32_upconcat2(in,h,h,c,skip,co,out,t); break;
     case ADD: chw32_add(in,skip,h,h,c,out,t); break;
     }
-}
-
-static int old_parallel(enum operation op) {
-    return op == F1 || op == F3 || op == SILU;
-}
-
-static int old_available(enum operation op) {
-#ifdef WITH_MAIN_CONV
-    if (op == F1 || op == F3) return 1;
-#endif
-    return op == CONCAT || op == UPCAT || op == ADD || op == BN || op == POOL || op == SILU;
 }
 
 static double conv_value(const fixture *f, int y, int x, int o, int dense) {
@@ -299,7 +250,7 @@ static void check(fixture *f,int resolution,int threads) {
         if (f->k) weights(f,dense);
         for (int t=first;t<=last;t*=2) {
             if (f->out) memset(f->out,0xff,bytes);
-            run(f,t,0);
+            run(f,t);
             if (gold && t==first) memcpy(gold,f->out,bytes);
             if (gold && t!=first && memcmp(gold,f->out,bytes)) fail("cross-thread bit comparison",f->w->name);
             if (f->k && dense) check_dense(f);
@@ -346,23 +297,11 @@ static double conv_flops(const fixture *f) {
     return 2.0*valid*valid*f->w->ci*f->w->co;
 }
 
-static void check_original_pool(const fixture *f) {
-    const int h = f->h, c = f->w->ci;
-    for (int b = 0; b < c; b += 16)
-        for (int y = 0; y < h; ++y) for (int x = 0; x < h; ++x)
-            for (int i = 0; i < 16; ++i) {
-                const size_t offset = ((size_t)(b/16)*h*h + (size_t)y*h + x)*16 + i;
-                const float v = scalar_maxpool_pixel_chw16(f->in,h,h,c,0,y,x,b+i,5,5,1,1,2,2);
-                if (v != f->out[offset]) fail("main maxpool reference", f->w->name);
-            }
-}
-
-static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
+static void measure(fixture *f,int resolution,int threads,int repeats) {
     if (f->k) weights(f,1);
-    for (int i=0;i<3;++i) run(f,threads,old);
+    for (int i=0;i<3;++i) run(f,threads);
     if (f->status) fail("kernel rejected benchmark shape",f->w->name);
     if (f->k) check_dense(f);
-    if (old && f->w->op==POOL) check_original_pool(f);
     const int fd=threads==1 ? open_cycles():-1;
     double samples[101];
     const int batch=f->w->op==SPLIT ? 4096 : 1;
@@ -373,7 +312,7 @@ static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
         if (counter_ok && (ioctl(fd,PERF_EVENT_IOC_RESET,0) ||
                            ioctl(fd,PERF_EVENT_IOC_ENABLE,0))) counter_ok=0;
         const double start=now();
-        for (int j=0;j<batch;++j) run(f,threads,old);
+        for (int j=0;j<batch;++j) run(f,threads);
         samples[i]=(now()-start)/batch;
         if (counter_ok) {
             if (ioctl(fd,PERF_EVENT_IOC_DISABLE,0) ||
@@ -387,8 +326,8 @@ static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
     qsort(samples,repeats,sizeof(*samples),order);
     double bytes=f->w->op==SPLIT ? 0 : 4.0*(f->ni+f->no+f->skip_n);
     if (f->k) bytes+=4.0*chw32_channels(f->w->ci)*chw32_channels(f->w->co)*f->k*f->k;
-    printf("%s,%d,%s,%s,%d,%d,%d,%d,%d,%d,%.0f,%.0f,%.8g,%.8g,%.1f\n",
-           old?"main":"chw32",resolution,f->w->name,op_names[f->w->op],f->h,f->w->ci,
+    printf("chw32,%d,%s,%s,%d,%d,%d,%d,%d,%d,%.0f,%.0f,%.8g,%.8g,%.1f\n",
+           resolution,f->w->name,op_names[f->w->op],f->h,f->w->ci,
            f->oh,f->out_c,f->w->stride,threads,bytes,conv_flops(f),
            samples[repeats/2]*1e6,samples[0]*1e6,counter_ok ? (double)cycles/(repeats*batch) : 0.0);
     fflush(stdout);
@@ -396,24 +335,23 @@ static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
 
 int main(int argc,char **argv) {
     if (argc<4 || argc>6) {
-        fprintf(stderr,"usage: %s check|bench|original IMAGE THREADS [REPEATS] [CASE|KERNEL]\n",argv[0]);
+        fprintf(stderr,"usage: %s check|bench IMAGE THREADS [REPEATS] [CASE|KERNEL]\n",argv[0]);
         return EXIT_FAILURE;
     }
-    const int test=!strcmp(argv[1],"check"), old=!strcmp(argv[1],"original");
+    const int test=!strcmp(argv[1],"check");
     const int resolution=atoi(argv[2]), t=atoi(argv[3]), reps=argc>=5?atoi(argv[4]):9;
-    if ((!test && !old && strcmp(argv[1],"bench")) || (t!=1 && t!=2 && t!=4 && t!=8 && !(test && !t)) ||
+    if ((!test && strcmp(argv[1],"bench")) || (t!=1 && t!=2 && t!=4 && t!=8 && !(test && !t)) ||
         resolution<32 || resolution>2048 || resolution%32 || reps<3 || reps>101 || !(reps&1))
         fail("invalid arguments","suite");
     if (!test) puts("version,image,case,kernel,Hin,Cin,Hout,Cout,stride,threads,bytes,flops,median_us,min_us,mean_core_cycles");
     int selected=0;
     for (size_t i=0;i<sizeof(model)/sizeof(*model);++i) {
         const workload *w=&model[i];
-        if (old && (!old_available(w->op) || (t>1 && !old_parallel(w->op)))) continue;
         if (argc==6 && strcmp(argv[5],w->name) && strcmp(argv[5],op_names[w->op])) continue;
         fixture f;
         prepare(&f,w,resolution/w->down);
         if (test) check(&f,resolution,t);
-        else measure(&f,resolution,t,reps,old);
+        else measure(&f,resolution,t,reps);
         _mm_free(f.in); _mm_free(f.out); _mm_free(f.skip);
         _mm_free(f.raw); _mm_free(f.weights); _mm_free(f.scale); _mm_free(f.shift);
         ++selected;

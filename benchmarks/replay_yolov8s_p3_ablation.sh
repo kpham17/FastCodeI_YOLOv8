@@ -31,7 +31,8 @@ for name in "$@"; do
 done
 for name in "$@"; do
     cp -r "$base" "$out/$name"
-    (cd "$out/$name" && git apply --unidiff-zero "$repo/benchmarks/p3_variants/$name.patch")
+    git -C "$repo" show "325aded56dc5b0e12eb7fbbb7dafaa642aa2fee6:benchmarks/p3_variants/$name.patch" |
+        (cd "$out/$name" && git apply --unidiff-zero)
     build+=(--build "$name=$out/$name")
 done
 taskset -c "$cpu" "$py" benchmarks/run_yolov8s_p3.py "$out/data" \

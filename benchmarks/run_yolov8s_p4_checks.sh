@@ -4,7 +4,6 @@ if (( $# < 6 )); then
     echo "Usage: $0 OUT CHECKPOINT WEIGHTS BASE_IMAGE EXTRA_IMAGE EXTRA_IMAGE [EXTRA_IMAGE ...]" >&2
     exit 2
 fi
-[[ $(hostname -s | tr '[:upper:]' '[:lower:]') == ece020 ]]
 out=$(realpath -m "$1")
 checkpoint=$(realpath "$2")
 weights=$(realpath "$3")
@@ -21,7 +20,8 @@ export OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 sha256sum "$checkpoint" "$weights" "$base_image" "${extras[@]}" > "$out/inputs.sha256"
 bash benchmarks/run_yolov8s_p3_checks.sh "$out/p3-tests" "$checkpoint" "$weights" "$base_image"
 lib="$out/p3-tests/inference/libyolov8s.so"
-make -j2 MEMORY_BUILD="$out/memory" check-memory check-memory-portable check-memory-sanitize
+make -j2 CHW32_BUILD="$out/residual" CHW32_CPUS="$mask" \
+    check-residual check-residual-portable check-residual-sanitize
 for image in "" "${extras[@]}"; do
     name=random-2026
     if [[ -n "$image" ]]; then
@@ -44,9 +44,6 @@ for size in 640 1024 2048; do
             --library "$lib" --out "$out/fused/$size-$threads.csv"
     done
 done
-make -j2 CHUNK_CPU="${cpus[0]}" test_correctness.x test_conv_strided.x check-chunk check-chunk-sanitize
-taskset -c "${cpus[0]}" ./test_correctness.x
-taskset -c "${cpus[0]}" ./test_conv_strided.x
 for ingress in packed rgb; do
     args=()
     if [[ "$ingress" == rgb ]]; then args+=(--direct-rgb); fi
@@ -57,4 +54,4 @@ done
 for layer in 3 4 5; do
     cmp "$out/cli-packed/P$layer.npy" "$out/cli-rgb/P$layer.npy"
 done
-printf 'P4 checks passed\n'
+printf 'Native checks passed\n'

@@ -1,5 +1,0 @@
---- a/include/fused_conv.h
-+++ b/include/fused_conv.h
-@@ -661 +661 @@
--        for (int task = task_start; task < task_end; ++task) {
-+        for (int task = tid; task < total_tasks; task += nthreads) {

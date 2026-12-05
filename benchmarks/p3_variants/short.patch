@@ -1,6 +1,0 @@
---- a/include/fused_conv.h
-+++ b/include/fused_conv.h
-@@ -645,2 +645 @@
--    const int row_tile = num_threads > 1 && (short_task_list || input_C == 3)
--                         ? 12 : out_H;
-+    const int row_tile = num_threads > 1 ? (input_C == 3 ? 12 : 8) : out_H;
