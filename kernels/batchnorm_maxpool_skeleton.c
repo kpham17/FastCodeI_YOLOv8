@@ -320,7 +320,8 @@ int fast_maxpool2d(
                                      oh % 5 == 2 && ow % 5 == 2 &&
                                      oh + 4 < H_out && ow + 4 < W_out &&
                                      oh >= 2 && ow >= 2 &&
-                                     oh + 4 <= H && ow + 4 <= W;
+                                     oh + 6 < H && ow + 6 < W;
+                    // A 5x5 output tile reads nine rows/columns starting at -2.
                     if (tile_valid) {
                         maxpool_tile_5x5_chw16_avx512(
                             input_block + ((size_t)(oh - 2) * W + ow - 2) * 16,

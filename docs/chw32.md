@@ -74,8 +74,9 @@ On ece020, run these targets from the repository.
 - make check-chw32 runs all workload cases at 640, 1024, and 2048 with 1, 2, 4,
   and 8 threads. CHW32_CPUS overrides the default physical CPU mask.
 - make check-chw32-sanitize runs the edge tests with Clang ASan and UBSan.
-- bash benchmarks/run_chw32.sh /scratch/results 9 records original and CHW32
-  timings, system details, and machine ceilings. CHW32_SOCKET selects a socket.
+- bash benchmarks/run_chw32.sh /scratch/new-results 9 validates the measured build
+  and records original and CHW32 timings, system details, and machine controls
+  in a new or empty output directory. CHW32_SOCKET selects a socket.
 
 ## Integration checklist
 

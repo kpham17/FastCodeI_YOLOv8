@@ -346,27 +346,41 @@ static double conv_flops(const fixture *f) {
     return 2.0*valid*valid*f->w->ci*f->w->co;
 }
 
+static void check_original_pool(const fixture *f) {
+    const int h = f->h, c = f->w->ci;
+    for (int b = 0; b < c; b += 16)
+        for (int y = 0; y < h; ++y) for (int x = 0; x < h; ++x)
+            for (int i = 0; i < 16; ++i) {
+                const size_t offset = ((size_t)(b/16)*h*h + (size_t)y*h + x)*16 + i;
+                const float v = scalar_maxpool_pixel_chw16(f->in,h,h,c,0,y,x,b+i,5,5,1,1,2,2);
+                if (v != f->out[offset]) fail("main maxpool reference", f->w->name);
+            }
+}
+
 static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
     if (f->k) weights(f,1);
     for (int i=0;i<3;++i) run(f,threads,old);
     if (f->status) fail("kernel rejected benchmark shape",f->w->name);
     if (f->k) check_dense(f);
+    if (old && f->w->op==POOL) check_original_pool(f);
     const int fd=threads==1 ? open_cycles():-1;
     double samples[101];
     const int batch=f->w->op==SPLIT ? 4096 : 1;
     uint64_t cycles=0;
+    int counter_ok=fd>=0;
     for (int i=0;i<repeats;++i) {
         uint64_t sample=0;
-        if (fd>=0) {
-            ioctl(fd,PERF_EVENT_IOC_RESET,0);
-            ioctl(fd,PERF_EVENT_IOC_ENABLE,0);
-        }
+        if (counter_ok && (ioctl(fd,PERF_EVENT_IOC_RESET,0) ||
+                           ioctl(fd,PERF_EVENT_IOC_ENABLE,0))) counter_ok=0;
         const double start=now();
         for (int j=0;j<batch;++j) run(f,threads,old);
         samples[i]=(now()-start)/batch;
-        if (fd>=0) {
-            ioctl(fd,PERF_EVENT_IOC_DISABLE,0);
-            if (read(fd,&sample,sizeof(sample))==(ssize_t)sizeof(sample)) cycles+=sample;
+        if (counter_ok) {
+            if (ioctl(fd,PERF_EVENT_IOC_DISABLE,0) ||
+                read(fd,&sample,sizeof(sample))!=(ssize_t)sizeof(sample))
+                counter_ok=0;
+            else
+                cycles+=sample;
         }
     }
     if (fd>=0) close(fd);
@@ -376,7 +390,7 @@ static void measure(fixture *f,int resolution,int threads,int repeats,int old) {
     printf("%s,%d,%s,%s,%d,%d,%d,%d,%d,%d,%.0f,%.0f,%.8g,%.8g,%.1f\n",
            old?"main":"chw32",resolution,f->w->name,op_names[f->w->op],f->h,f->w->ci,
            f->oh,f->out_c,f->w->stride,threads,bytes,conv_flops(f),
-           samples[repeats/2]*1e6,samples[0]*1e6,(double)cycles/(repeats*batch));
+           samples[repeats/2]*1e6,samples[0]*1e6,counter_ok ? (double)cycles/(repeats*batch) : 0.0);
     fflush(stdout);
 }
 

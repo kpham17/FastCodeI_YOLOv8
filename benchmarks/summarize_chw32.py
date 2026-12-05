@@ -14,6 +14,10 @@ def tier(bytes_, threads):
                            ("L3", 11*1024*1024)):
         if bytes_ <= capacity:
             return name
+    # The socket LLC is non-inclusive. A footprint above 11 MiB can
+    # still be partly or fully cached in LLC plus the workers' private L2s.
+    if bytes_ <= (11*1024 + 768*threads)*1024:
+        return "L3+L2"
     return "DRAM"
 
 
@@ -63,7 +67,13 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("checks", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--historical-log", action="store_true",
+                        help="allow a separately verified log for an archival run")
     args = parser.parse_args()
+    if not args.historical_log:
+        expected = args.run / "checks.log"
+        if not expected.is_file() or args.checks.resolve()!=expected.resolve():
+            parser.error("use checks.log generated in this benchmark run")
     threads = (1, 2, 4, 8)
     control = {(r["control"], r["tier"], t): float(r["rate_giga"])
                for t in threads for r in read(args.run / "ceiling-{}.csv".format(t))}
@@ -93,6 +103,8 @@ def main():
             row["main_1t_us"] = base["median_us"] if base else ""
             if base and kernel == "fused3x3":
                 row["main_layout"] = "CHW32 with one-line compile repair"
+            elif base and kernel == "maxpool":
+                row["main_layout"] = "CHW16 with tile-boundary repair"
             elif base:
                 row["main_layout"] = "CHW16" if kernel in ("upconcat","bn","maxpool") else "CHW32-compatible"
             elif kernel == "fused3x3":
@@ -103,6 +115,15 @@ def main():
             base_time = float(one["median_us"])
             work, footprint = float(one["flops"]), float(one["bytes"])
             row["peak_32flop_cycle_pct_1t"] = ""
+            row["pool_16cmp_cycle_pct_1t"] = ""
+            row["bytes_per_core_cycle_1t"] = ""
+            mean_cycles = float(one["mean_core_cycles"])
+            if mean_cycles and kernel == "maxpool":
+                h,c = int(one["Hin"]),int(one["Cin"])
+                comparisons = ((5*h-6)**2-h*h)*c
+                row["pool_16cmp_cycle_pct_1t"] = round(100*comparisons/(16*mean_cycles),2)
+            if mean_cycles and footprint and not work:
+                row["bytes_per_core_cycle_1t"] = round(footprint/mean_cycles,3)
             if work and float(one["mean_core_cycles"]):
                 row["peak_32flop_cycle_pct_1t"] = round(100*work/(32*float(one["mean_core_cycles"])),2)
             row["rate_unit"] = "GFLOP/s" if work else ("GB/s" if footprint else "")
@@ -124,11 +145,12 @@ def main():
                     ceiling = control["fma","register",t]
                 elif footprint:
                     rate = footprint/us/1000
-                    ceiling = control["add" if kernel=="add" else "copy",level,t]
+                    reference_tier = "L3" if level=="L3+L2" else level
+                    ceiling = control["add" if kernel=="add" else "copy",reference_tier,t]
                 row["footprint_tier_{}t".format(t)] = level
                 row["rate_{}t".format(t)] = round(rate,4) if rate else ""
-                row["ceiling_{}t".format(t)] = ceiling or ""
-                row["ceiling_pct_{}t".format(t)] = round(100*rate/ceiling,2) if rate else ""
+                row["measured_reference_{}t".format(t)] = ceiling or ""
+                row["measured_reference_pct_{}t".format(t)] = round(100*rate/ceiling,2) if rate else ""
             rows.append(row)
     if not rows:
         parser.error("no timing rows")

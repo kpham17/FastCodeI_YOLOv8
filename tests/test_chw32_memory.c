@@ -1,4 +1,5 @@
 #include "chw32.h"
+#include "maxpool.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,6 +36,20 @@ static void check_prepare_bn(float *scale, float *shift) {
     }
 }
 
+static void check_legacy_pool_boundary(void) {
+    enum { H=32, W=32, C=16, N=H*W*C };
+    float *input=_mm_malloc(N*sizeof(float),64), *out=_mm_malloc(N*sizeof(float),64);
+    require(input && out,"legacy pool allocation");
+    for (int i=0; i<N; ++i) input[i]=(i%113-73)*0.125f;
+    require(fast_maxpool2d(input,out,1,H,W,C,5,5,1,1,2,2)==0,"legacy pool status");
+    for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) for (int c=0; c<C; ++c) {
+        float expected=scalar_maxpool_pixel_chw16(input,H,W,C,0,y,x,c,5,5,1,1,2,2);
+        require(out[(y*W+x)*C+c]==expected,"legacy 32x32 pool boundary");
+    }
+    _mm_free(input);
+    _mm_free(out);
+}
+
 int main(void) {
     enum { H=7, W=11, C=64, P=H*W*C };
     float *a=_mm_malloc(P*4,64), *b=_mm_malloc(P*4,64);
@@ -42,6 +57,7 @@ int main(void) {
     float *scale=_mm_malloc(C*4,64), *shift=_mm_malloc(C*4,64);
     require(a && b && s && d && scale && shift, "allocation");
     check_prepare_bn(scale,shift);
+    check_legacy_pool_boundary();
     for (int i=0;i<P;++i) { a[i]=(float)(i%127-125); b[i]=(float)(i%27-6); }
     for (int i=0;i<4*P;++i) s[i]=(float)(i%129-67);
     for (int i=0;i<C;++i) { scale[i]=i/32.0f; shift[i]=i%7-2; }

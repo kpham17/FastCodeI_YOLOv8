@@ -157,16 +157,19 @@ $(CHW32_BUILD)/suite.x: tests/chw32_suite.c tests/chw32_workloads.h $(CHW32_BUIL
 	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(CHW32_ORIG) $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
 $(CHW32_BUILD)/edges.x: tests/test_chw32_edges.c $(CHW32_HDR) | $(CHW32_BUILD)
 	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(LDLIBS) -o $@
-$(CHW32_BUILD)/memory_edges.x: tests/test_chw32_memory.c $(CHW32_BUILD)/libchw32.a
-	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
+$(CHW32_BUILD)/memory_edges.x: tests/test_chw32_memory.c $(CHW32_BUILD)/libchw32.a $(KERNEL_SRC)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(KERNEL_SRC) $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
 check-chw32-edges: $(CHW32_BUILD)/edges.x $(CHW32_BUILD)/memory_edges.x
 	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/edges.x
 	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/memory_edges.x
 check-chw32: chw32 check-chw32-edges
 	for size in 640 1024 2048; do $(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/suite.x check $$size 0 || exit; done
-check-chw32-sanitize: | $(CHW32_BUILD)
+# Isolate the pooling implementation from the GCC-only legacy BatchNorm asm.
+$(CHW32_BUILD)/legacy_pool_san.c: $(KERNEL_SRC) | $(CHW32_BUILD)
+	{ printf '#include "maxpool.h"\n'; sed -n '/^int fast_maxpool2d(/,$$p' $<; } > $@
+check-chw32-sanitize: $(CHW32_BUILD)/legacy_pool_san.c | $(CHW32_BUILD)
 	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(OMPFLAGS) $(CHW32_INC) tests/test_chw32_edges.c $(LDLIBS) -o $(CHW32_BUILD)/edges_san.x
-	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(OMPFLAGS) $(CHW32_INC) tests/test_chw32_memory.c $(CHW32_SRC) kernels/residual_add.c $(LDLIBS) -o $(CHW32_BUILD)/memory_edges_san.x
+	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(OMPFLAGS) $(CHW32_INC) tests/test_chw32_memory.c $(CHW32_SRC) kernels/residual_add.c $(CHW32_BUILD)/legacy_pool_san.c $(LDLIBS) -o $(CHW32_BUILD)/memory_edges_san.x
 	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/edges_san.x
 	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/memory_edges_san.x
 CHW32_MAIN ?= aec2b9a9706ce2e6eabcd1752db303fe8b6ed993
@@ -185,3 +188,8 @@ $(CHW32_BUILD)/original.x: tests/chw32_suite.c tests/chw32_workloads.h $(CHW32_B
 chw32-ceiling: $(CHW32_BUILD)/ceiling.x
 $(CHW32_BUILD)/ceiling.x: benchmarks/chw32_ceiling.c | $(CHW32_BUILD)
 	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $< -o $@
+
+.PHONY: chw32-config
+chw32-config:
+	@printf 'CC=%s\nCHW32_FLAGS=%s\nOMPFLAGS=%s\nCHW32_MAIN=%s\n' "$(CC)" "$(CHW32_FLAGS)" "$(OMPFLAGS)" "$(CHW32_MAIN)"
+	@$(CC) --version
