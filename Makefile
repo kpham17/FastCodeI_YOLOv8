@@ -193,3 +193,20 @@ $(CHW32_BUILD)/ceiling.x: benchmarks/chw32_ceiling.c | $(CHW32_BUILD)
 chw32-config:
 	@printf 'CC=%s\nCHW32_FLAGS=%s\nOMPFLAGS=%s\nCHW32_MAIN=%s\n' "$(CC)" "$(CHW32_FLAGS)" "$(OMPFLAGS)" "$(CHW32_MAIN)"
 	@$(CC) --version
+
+Y8_BUILD ?= build/yolov8s
+Y8_SRC = inference/yolov8s.c $(CHW32_SRC) kernels/residual_add.c
+Y8_HDR = include/yolov8s.h $(CHW32_HDR) include/residual_add.h
+.PHONY: yolov8s
+yolov8s: $(Y8_BUILD)/libyolov8s.so $(Y8_BUILD)/test_api.x
+$(Y8_BUILD):
+	mkdir -p $@
+$(Y8_BUILD)/libyolov8s.so: $(Y8_SRC) $(Y8_HDR) | $(Y8_BUILD)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) -fPIC -shared -Iinclude $(Y8_SRC) $(LDLIBS) -o $@
+$(Y8_BUILD)/test_api.x: tests/test_yolov8s_api.c $(Y8_BUILD)/libyolov8s.so
+	$(CC) -std=c11 -Iinclude $< -L$(Y8_BUILD) -lyolov8s -Wl,-rpath,'$$ORIGIN' -o $@
+$(Y8_BUILD)/test_sanitize.x: tests/test_yolov8s_sanitize.c $(Y8_SRC) $(Y8_HDR) | $(Y8_BUILD)
+	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer $(OMPFLAGS) \
+	        -fsanitize=address,undefined -Iinclude $< $(Y8_SRC) $(LDLIBS) -o $@
+.PHONY: yolov8s-sanitize
+yolov8s-sanitize: $(Y8_BUILD)/test_sanitize.x
