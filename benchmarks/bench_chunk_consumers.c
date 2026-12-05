@@ -3,7 +3,7 @@
  * except the convolution's own existing per-call allocation. */
 #define _GNU_SOURCE
 #include "chunk_nhwc.h"
-#include "conv2D.h"
+#include "conv2D_nhwc.h"
 #include <immintrin.h>
 #include <sched.h>
 #include <stdint.h>

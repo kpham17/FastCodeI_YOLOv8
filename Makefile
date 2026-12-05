@@ -1,9 +1,11 @@
 CC ?= gcc
 CFLAGS ?= -std=c11 -march=native -O3 -mavx2 -mfma -mavx512f
 LDLIBS ?= -lm
+OMPFLAGS ?= -fopenmp
+SAN_CC ?= clang
 PYTHON ?= python3
 TEST_BIN = test_correctness.x test_conv_strided.x benchmark.x
-HEADERS = include/conv2D.h include/silu.h include/mmm_4x48.h
+HEADERS = include/conv2D.h include/conv2D_nhwc.h include/silu.h include/mmm_4x48.h
 KERNEL_LIB = kernels/libfastkernels.so
 KERNEL_SRC = kernels/batchnorm_maxpool_skeleton.c
 KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
@@ -13,13 +15,13 @@ KERNEL_HEADERS = include/batchnorm.h include/maxpool.h
 all: $(TEST_BIN)
 
 test_correctness.x: tests/test_correctness.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ $< $(LDLIBS)
 
 test_conv_strided.x: tests/test_conv_strided.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ $< $(LDLIBS)
 
-benchmark_conv_strided.x: tests/benchmark_conv_strided.c include/conv2D.h include/mmm_4x48.h
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+benchmark_conv_strided.x: tests/benchmark_conv_strided.c include/conv2D_nhwc.h include/mmm_4x48.h
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ $< $(LDLIBS)
 
 benchmark-strided: benchmark_conv_strided.x
 	./benchmark_conv_strided.x
@@ -32,7 +34,7 @@ benchmark-fused: benchmark_fused_conv_bn.x
 		$${FUSED_THREADS:-1} $${FUSED_REPEATS:-9} $${FUSED_KERNEL:-both}
 
 benchmark.x: tests/benchmark.c $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< $(LDLIBS)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ $< $(LDLIBS)
 
 kernels: $(KERNEL_LIB)
 
@@ -116,14 +118,14 @@ bench_chunk_nhwc.x: benchmarks/bench_chunk_nhwc.c $(CHUNK_HEADER) $(CHUNK_LIB)
 bench-chunk: bench_chunk_nhwc.x
 	taskset -c $(CHUNK_CPU) ./bench_chunk_nhwc.x 1
 
-bench_chunk_consumers.x: benchmarks/bench_chunk_consumers.c $(CHUNK_HEADER) $(CHUNK_LIB) include/conv2D.h include/mmm_4x48.h include/mmm_4x24.h include/silu.h
-	$(CC) $(CFLAGS) -fno-fast-math -ffp-contract=off -Iinclude $< $(CHUNK_LIB) -o $@ $(LDLIBS)
+bench_chunk_consumers.x: benchmarks/bench_chunk_consumers.c $(CHUNK_HEADER) $(CHUNK_LIB) include/conv2D_nhwc.h include/mmm_4x48.h include/mmm_4x24.h include/silu.h
+	$(CC) $(CFLAGS) $(OMPFLAGS) -fno-fast-math -ffp-contract=off -Iinclude $< $(CHUNK_LIB) -o $@ $(LDLIBS)
 
 bench-chunk-consumers: bench_chunk_consumers.x
 	taskset -c $(CHUNK_CPU) ./bench_chunk_consumers.x 1
 
 check-chunk-sanitize:
-	$(CC) -std=c11 -O1 -g -mtune=skylake-avx512 -fno-omit-frame-pointer \
+	$(SAN_CC) -std=c11 -O1 -g -mtune=skylake-avx512 -fno-omit-frame-pointer \
 		-fsanitize=address,undefined -Iinclude $(CHUNK_SRC) tests/test_chunk_nhwc.c -o test_chunk_nhwc_sanitize.x
 	ASAN_OPTIONS=detect_leaks=1 taskset -c $(CHUNK_CPU) ./test_chunk_nhwc_sanitize.x
 
@@ -132,3 +134,54 @@ kernels: $(CHUNK_LIB)
 test: check-chunk
 
 include memory_kernels.mk
+
+CHW32_BUILD ?= build/chw32
+CHW32_FLAGS ?= -std=c11 -O3 -march=native -fno-fast-math -ffp-contract=off
+CHW32_SRC = kernels/chw32_conv.c kernels/chw32_memory.c
+CHW32_HDR = include/chw32.h include/fused_conv.h include/maxpool.h include/memory_layout.h kernels/memory_kernels_internal.h
+CHW32_ORIG = kernels/batchnorm_maxpool_skeleton.c $(MEMORY_SRC)
+CHW32_INC = -Iinclude -Itests
+CHW32_CPUS ?= 0,2,4,6,8,10,12,14
+CHW32_ENV = OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES=cores
+CHW32_SAN_CC ?= clang
+
+.PHONY: chw32 check-chw32-edges check-chw32 check-chw32-sanitize
+chw32: $(CHW32_BUILD)/libchw32.a $(CHW32_BUILD)/suite.x
+$(CHW32_BUILD):
+	mkdir -p $@
+$(CHW32_BUILD)/chw32_%.o: kernels/chw32_%.c $(CHW32_HDR) | $(CHW32_BUILD)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) -c $< -o $@
+$(CHW32_BUILD)/libchw32.a: $(CHW32_BUILD)/chw32_conv.o $(CHW32_BUILD)/chw32_memory.o $(MEMORY_BUILD)/residual_add.o
+	$(AR) rcs $@ $^
+$(CHW32_BUILD)/suite.x: tests/chw32_suite.c tests/chw32_workloads.h $(CHW32_BUILD)/libchw32.a $(CHW32_ORIG) $(MEMORY_HDR)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(CHW32_ORIG) $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
+$(CHW32_BUILD)/edges.x: tests/test_chw32_edges.c $(CHW32_HDR) | $(CHW32_BUILD)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(LDLIBS) -o $@
+$(CHW32_BUILD)/memory_edges.x: tests/test_chw32_memory.c $(CHW32_BUILD)/libchw32.a
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $(CHW32_INC) $< $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
+check-chw32-edges: $(CHW32_BUILD)/edges.x $(CHW32_BUILD)/memory_edges.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/edges.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/memory_edges.x
+check-chw32: chw32 check-chw32-edges
+	for size in 640 1024 2048; do $(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/suite.x check $$size 0 || exit; done
+check-chw32-sanitize: | $(CHW32_BUILD)
+	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(OMPFLAGS) $(CHW32_INC) tests/test_chw32_edges.c $(LDLIBS) -o $(CHW32_BUILD)/edges_san.x
+	$(CHW32_SAN_CC) $(CHW32_FLAGS) -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(OMPFLAGS) $(CHW32_INC) tests/test_chw32_memory.c $(CHW32_SRC) kernels/residual_add.c $(LDLIBS) -o $(CHW32_BUILD)/memory_edges_san.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/edges_san.x
+	$(CHW32_ENV) taskset -c $(CHW32_CPUS) $(CHW32_BUILD)/memory_edges_san.x
+CHW32_MAIN ?= aec2b9a9706ce2e6eabcd1752db303fe8b6ed993
+.PHONY: chw32-original
+chw32-original: $(CHW32_BUILD)/original.x
+$(CHW32_BUILD)/main_fused.c: Makefile | $(CHW32_BUILD)
+	# The pinned main header has one undeclared in_p0 in its 3x3 interior.
+	git show $(CHW32_MAIN):include/fused_conv.h | sed \
+	-e 's/^void fused_conv_1x1_kernel_chw32(/void original_fused_1x1(/' \
+	-e 's/^void fused_conv_3x3_kernel_chw32(/void original_fused_3x3(/' \
+	-e '490s/in_p0\[0\]/in_p[0]/' > $@
+	grep -q '^void original_fused_3x3(' $@ || { rm -f $@; exit 1; }
+$(CHW32_BUILD)/original.x: tests/chw32_suite.c tests/chw32_workloads.h $(CHW32_BUILD)/main_fused.c $(CHW32_BUILD)/libchw32.a $(CHW32_ORIG)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) -DWITH_MAIN_CONV $(CHW32_INC) $< $(CHW32_BUILD)/main_fused.c $(CHW32_ORIG) $(CHW32_BUILD)/libchw32.a $(LDLIBS) -o $@
+.PHONY: chw32-ceiling
+chw32-ceiling: $(CHW32_BUILD)/ceiling.x
+$(CHW32_BUILD)/ceiling.x: benchmarks/chw32_ceiling.c | $(CHW32_BUILD)
+	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $< -o $@

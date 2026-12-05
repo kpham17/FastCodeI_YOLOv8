@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../include/conv2D.h"
+#include "../include/conv2D_nhwc.h"
 
 /* Catches using selected_C as the physical pixel pitch, wrong offsets,
  * kernel-row/column transposition, padding errors and partial-tile writes. */

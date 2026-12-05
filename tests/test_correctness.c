@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../include/conv2D.h"
+#include "../include/conv2D_nhwc.h"
 #include "../include/silu.h"
 
 #define CHECK(condition, message)                                      \
@@ -76,7 +76,6 @@ static int test_conv_1x1(void)
     float *packed_kernel = kernel_pack(kernel, IC, OC);      
     float *actual = conv_1x1(input, H, W, IC, kernel, OC);
     CHECK(actual != NULL, "conv_1x1 returned NULL");
-    _mm_free(packed_kernel);
 
 
     for (int p = 0; p < pixels; ++p) {

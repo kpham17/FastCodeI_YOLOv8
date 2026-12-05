@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "../include/conv2D.h"
+#include "../include/conv2D_nhwc.h"
 
 static volatile float sink;
 static double now(void)

@@ -46,11 +46,12 @@ static inline float scalar_maxpool_pixel_chw16(
  * block. The 25 accumulators are the largest square output tile that fits
  * alongside an input vector in the 32 ZMM registers.
  */
-static inline void maxpool_tile_5x5_chw16_avx512(
+static inline void maxpool_tile_5x5_avx512(
     const float *restrict in_ptr,
     float *restrict out_ptr,
     int in_stride_h,
-    int out_stride_h)
+    int out_stride_h,
+    int pixel_stride)
 {
     __m512 a[5][5];
     for (int oh = 0; oh < 5; ++oh) {
@@ -68,7 +69,7 @@ static inline void maxpool_tile_5x5_chw16_avx512(
         const float *row = in_ptr + kh * in_stride_h;
 #pragma GCC unroll 9
         for (int kw = 0; kw < 9; ++kw) {
-            __m512 value = _mm512_loadu_ps(row + kw * 16);
+            __m512 value = _mm512_loadu_ps(row + kw * pixel_stride);
             const int oh_begin = kh > 4 ? kh - 4 : 0;
             const int oh_end = kh < 5 ? kh : 4;
             const int ow_begin = kw > 4 ? kw - 4 : 0;
@@ -84,9 +85,15 @@ static inline void maxpool_tile_5x5_chw16_avx512(
     for (int oh = 0; oh < 5; ++oh) {
         for (int ow = 0; ow < 5; ++ow) {
             _mm512_storeu_ps(
-                out_ptr + oh * out_stride_h + ow * 16, a[oh][ow]);
+                out_ptr + oh * out_stride_h + ow * pixel_stride, a[oh][ow]);
         }
     }
+}
+
+static inline void maxpool_tile_5x5_chw16_avx512(
+    const float *restrict input, float *restrict output, int in_row, int out_row)
+{
+    maxpool_tile_5x5_avx512(input, output, in_row, out_row, 16);
 }
 
 int fast_maxpool2d(

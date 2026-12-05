@@ -129,3 +129,8 @@ Build and test with `make memory-kernels check-memory`. On AFS, set
 to keep generated files outside the nearly full account volume.
 
 Materialized channel splitting is available through `chunk2_nhwc_f32` in `include/chunk_nhwc.h`; either output may be omitted. See [usage and measurement notes](docs/chunk_nhwc.md). Build and verify with `make chunk check-chunk`; benchmark with `make bench-chunk` (one thread, CPU 2). Existing zero-copy model paths remain the default.
+
+## YOLOv8s CHW32 kernels
+
+Build the FP32 CHW32 library with make chw32 and run make check-chw32 on ece020.
+See the [interface and integration checklist](docs/chw32.md).

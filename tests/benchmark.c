@@ -8,6 +8,7 @@
 #include "../include/silu.h"
 //#include "../include/mmm_4x48.h"
 #include "../include/conv2D.h"
+#include "../include/mmm_4x48.h"
 
 #define BASE 3.2
 #define ACTUAL 3.2
