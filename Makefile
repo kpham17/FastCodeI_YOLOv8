@@ -81,14 +81,16 @@ $(CHW32_BUILD)/ceiling.x: benchmarks/chw32_ceiling.c | $(CHW32_BUILD)
 	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) $< -o $@
 
 Y8_BUILD ?= build/yolov8s
-Y8_SRC = inference/yolov8s.c $(CHW32_SRC) kernels/residual_add.c
+# Keep kernel instruction placement independent of edits to the inference graph.
+Y8_SRC = $(CHW32_SRC) $(RESIDUAL_SRC) inference/yolov8s.c
+Y8_ALIGNMENT_FLAGS ?= -falign-functions=32 -falign-loops=32
 Y8_HDR = include/yolov8s.h $(CHW32_HDR)
 .PHONY: yolov8s
 yolov8s: $(Y8_BUILD)/libyolov8s.so $(Y8_BUILD)/test_api.x
 $(Y8_BUILD):
 	mkdir -p $@
 $(Y8_BUILD)/libyolov8s.so: $(Y8_SRC) $(Y8_HDR) | $(Y8_BUILD)
-	$(CC) $(CHW32_FLAGS) $(OMPFLAGS) -fPIC -shared -Iinclude $(Y8_SRC) $(LDLIBS) -o $@
+	$(CC) $(CHW32_FLAGS) $(Y8_ALIGNMENT_FLAGS) $(OMPFLAGS) -fPIC -shared -Iinclude $(Y8_SRC) $(LDLIBS) -o $@
 $(Y8_BUILD)/test_api.x: tests/test_yolov8s_api.c $(Y8_BUILD)/libyolov8s.so
 	$(CC) -std=c11 -Iinclude $< -L$(Y8_BUILD) -lyolov8s -Wl,-rpath,'$$ORIGIN' -o $@
 $(Y8_BUILD)/test_sanitize.x: tests/test_yolov8s_sanitize.c $(Y8_SRC) $(Y8_HDR) | $(Y8_BUILD)

@@ -27,15 +27,15 @@ def main():
         compile_library(directory, normal, False)
         graph = directory/"inference/yolov8s.c"
         source = graph.read_text()
-        old = "    return high;\n}"
+        old = "    return arena_elements;\n}"
         if source.count(old) != 1:
             raise RuntimeError("could not locate arena planner return")
         graph.write_text(source.replace(old, """    size_t disjoint = 0;
-    for (int i = 1; i < s->num_tensors; ++i) {
-        tensor *t = &s->tensors[i];
-        if (t->owner != i) continue;
-        t->offset = disjoint;
-        disjoint += t->count;
+    for (int id = 1; id < ctx->tensor_count; ++id) {
+        tensor *activation = &ctx->tensors[id];
+        if (activation->owner != id) continue;
+        activation->offset = disjoint;
+        disjoint += activation->elements;
     }
     return disjoint;
 }"""))

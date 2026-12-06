@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from yolov8s_run import LAUNCH_CPUS, activation_arena, image, invoke, library, load_weights, pack, ptr, team_control
 from yolov8s_weights import DIVISORS, conv_modules, load_model
+from run_yolov8s_p3 import GRAPH_DISPATCH
 
 SETS = {
     "core": ("fp512", "backend_stall_cycles", "memory_stall_cycles"),
@@ -79,13 +80,17 @@ def build(out, source):
     conv = inject(conv, stem.replace("(.*)", r"([\s\S]*?)"), observe_stem)
     (out / "conv.c").write_text("#define _GNU_SOURCE\n" + conv)
     graph = (source / "inference/yolov8s.c").read_text()
-    graph = inject(graph, r"^(        execute\(s,op,rgb,threads,interleaved\);)$",
-                   """        if (op->kind==CONV) {
-            p4_op=op->weight;
+
+    def observe_operation(match):
+        weight_field = "weight" if match.group("legacy") else "weight_index"
+        return f"""        if (op->kind==CONV) {{
+            p4_op=op->{weight_field};
             p4_op_start[p4_op]=p4_clock(CLOCK_MONOTONIC_RAW);
-        }
-""" + r"\1" + """
-        if (op->kind==CONV) p4_op_end[p4_op]=p4_clock(CLOCK_MONOTONIC_RAW);""")
+        }}
+{match.group()}
+        if (op->kind==CONV) p4_op_end[p4_op]=p4_clock(CLOCK_MONOTONIC_RAW);"""
+
+    graph = inject(graph, GRAPH_DISPATCH, observe_operation)
     (out / "graph.c").write_text('#define _GNU_SOURCE\n#include "yolov8s_p4_pmu.h"\n' + graph.replace("#define _GNU_SOURCE\n", "", 1))
     subprocess.run(["gcc", "-std=c11", "-O3", "-march=native",
                     "-fno-fast-math", "-ffp-contract=off", "-fopenmp", "-shared", "-fPIC",

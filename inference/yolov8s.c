@@ -13,498 +13,687 @@
 #include <string.h>
 #include <time.h>
 
-enum { MAX_CONVS=64, MAX_TENSORS=192, MAX_OPS=160, MAX_INPUTS=4 };
-enum kernel { CONV, ADD, CONCAT, POOL, UP, UPCAT };
+enum { MAX_CONVS = 64, MAX_TENSORS = 192, MAX_OPS = 160, MAX_INPUTS = 4 };
+
+/* This order matches the kernel timing arrays in the public profile. */
+enum kernel { CONV, ADD, CONCAT, MAXPOOL, UPSAMPLE, UPCONCAT };
+
+enum layer_index {
+    BACKBONE_P3 = 4,
+    BACKBONE_P4 = 6,
+    BACKBONE_P5 = 9,
+    UPSAMPLE_P5 = 10,
+    TOP_DOWN_P4 = 12,
+    UPSAMPLE_P4 = 13,
+    OUTPUT_P3 = 15,
+    OUTPUT_P4 = 18,
+    OUTPUT_P5 = 21,
+};
 
 typedef struct {
-    int ci, co, k, stride;
+    int input_channels, output_channels, kernel_size, stride;
     float *packed, *scale, *shift;
-} weights;
+} conv_weights;
 
 struct y8_weights {
     int count;
     y8_weight_info info;
-    weights conv[MAX_CONVS];
+    conv_weights conv[MAX_CONVS];
 };
 
 typedef struct {
-    int h, c, owner, first, last;
-    size_t offset, count;
+    int side, channels, owner;
+    int first_write, last_use;
+    /* Owners store an arena offset. Views store an offset within their owner. */
+    size_t offset, elements;
 } tensor;
 
 typedef struct {
     enum kernel kind;
-    int dst, n, src[MAX_INPUTS], weight, layer, last_in_layer;
-} call;
+    int output, input_count, inputs[MAX_INPUTS];
+    int weight_index, layer, last_in_layer;
+} operation;
 
 struct y8_context {
     const y8_weights *weights;
     tensor tensors[MAX_TENSORS];
-    call calls[MAX_OPS];
-    int layers[Y8_LAYERS];
-    int num_tensors, num_calls, num_weights, error, ready;
+    operation operations[MAX_OPS];
+    int layer_outputs[Y8_LAYERS];
+    int tensor_count, operation_count, weights_used;
+    int build_failed, features_ready;
     unsigned flags;
     float *arena;
     y8_buffer_info info;
 };
 
-static float *allocate(size_t count) {
-    void *mem = NULL;
-    int result = posix_memalign(&mem, 64, count*sizeof(float));
+static float *allocate_aligned_floats(size_t elements) {
+    void *memory = NULL;
+    int result = posix_memalign(&memory, 64, elements * sizeof(float));
     if (result) errno = result;
-    return mem;
+    return memory;
 }
 
-static int read_exact(FILE *f, void *destination, size_t n) {
-    return fread(destination, 1, n, f) == n;
+static double monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &now);
+    return 1000.0 * now.tv_sec + now.tv_nsec * 1e-6;
 }
 
-void y8_unload(y8_weights *w) {
-    if (!w) return;
-    for (int i=0; i<w->count; ++i) {
-        free(w->conv[i].packed);
-        free(w->conv[i].scale);
-        free(w->conv[i].shift);
+/* Weight loading and one-time convolution preparation. */
+
+static int read_exact(FILE *file, void *destination, size_t bytes) {
+    return fread(destination, 1, bytes, file) == bytes;
+}
+
+void y8_unload(y8_weights *weights) {
+    if (!weights) return;
+    for (int index = 0; index < weights->count; ++index) {
+        free(weights->conv[index].packed);
+        free(weights->conv[index].scale);
+        free(weights->conv[index].shift);
     }
-    free(w);
+    free(weights);
 }
 
-static double ticks(void);
-
-int y8_weight_stats(const y8_weights *w,y8_weight_info *info) {
-    if (!w || !info) return -1;
-    *info=w->info;
+int y8_weight_stats(const y8_weights *weights, y8_weight_info *info) {
+    if (!weights || !info) return -1;
+    *info = weights->info;
     return 0;
 }
 
 y8_weights *y8_load(const char *path) {
-    if (!path) { errno=EINVAL; return NULL; }
-    double file_start=ticks();
-    FILE *f=fopen(path,"rb");
-    if (!f) return NULL;
-    y8_weights *model=calloc(1,sizeof(*model));
-    float *raw=NULL, *bn=NULL;
+    if (!path) {
+        errno = EINVAL;
+        return NULL;
+    }
+    double file_start = monotonic_ms();
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+
+    y8_weights *model = calloc(1, sizeof(*model));
+    float *raw_weights = NULL;
+    float *bn_parameters = NULL;
     unsigned char magic[8];
-    uint32_t count;
-    int error=EINVAL;
-    if (!model) { error=ENOMEM; goto fail; }
-    model->info.file_ms=ticks()-file_start;
-    file_start=ticks();
-    if (!read_exact(f,magic,sizeof(magic)) || memcmp(magic,"Y8SFP32\1",8) ||
-        !read_exact(f,&count,sizeof(count)) || !count || count>MAX_CONVS) goto fail;
-    model->info.file_ms+=ticks()-file_start;
-    model->count=(int)count;
-    for (int i=0; i<model->count; ++i) {
-        uint32_t d[5];
-        float eps;
-        file_start=ticks();
-        if (!read_exact(f,d,sizeof(d)) || !read_exact(f,&eps,sizeof(eps)) ||
-            (!d[0] || d[0]>1024 || (d[0]!=3 && d[0]%32)) ||
-            (!d[1] || d[1]>1024 || d[1]%32) || (d[2]!=1 && d[2]!=3) ||
-            (d[3]!=1 && (d[2]!=3 || d[3]!=2)) || d[4]>1 ||
-            !(eps>0 && isfinite(eps))) goto fail;
-        model->info.file_ms+=ticks()-file_start;
-        weights *w=&model->conv[i];
-        w->ci=d[0]; w->co=d[1]; w->k=d[2]; w->stride=d[3];
-        size_t rk=(size_t)w->ci*w->co*w->k*w->k;
-        size_t pk=(size_t)chw32_channels(w->ci)*w->co*w->k*w->k;
-        size_t bc=(size_t)w->co*(4+d[4]);
-        raw=malloc(rk*sizeof(float));
-        bn=malloc(bc*sizeof(float));
-        w->packed=allocate(pk);
-        w->scale=allocate(w->co);
-        w->shift=allocate(w->co);
-        if (!raw || !bn || !w->packed || !w->scale || !w->shift) {
-            error=ENOMEM;
+    uint32_t record_count;
+    int error = EINVAL;
+    if (!model) {
+        error = ENOMEM;
+        goto fail;
+    }
+    model->info.file_ms = monotonic_ms() - file_start;
+    file_start = monotonic_ms();
+    if (!read_exact(file, magic, sizeof(magic)) || memcmp(magic, "Y8SFP32\1", 8) ||
+        !read_exact(file, &record_count, sizeof(record_count)) ||
+        !record_count || record_count > MAX_CONVS) goto fail;
+    model->info.file_ms += monotonic_ms() - file_start;
+    model->count = (int)record_count;
+
+    for (int index = 0; index < model->count; ++index) {
+        uint32_t geometry[5];
+        float epsilon;
+        file_start = monotonic_ms();
+        if (!read_exact(file, geometry, sizeof(geometry)) ||
+            !read_exact(file, &epsilon, sizeof(epsilon))) goto fail;
+        uint32_t input_channels = geometry[0];
+        uint32_t output_channels = geometry[1];
+        uint32_t kernel_size = geometry[2];
+        uint32_t stride = geometry[3];
+        uint32_t has_bias = geometry[4];
+        if (!input_channels || input_channels > 1024 ||
+            (input_channels != 3 && input_channels % 32) ||
+            !output_channels || output_channels > 1024 || output_channels % 32 ||
+            (kernel_size != 1 && kernel_size != 3) ||
+            (stride != 1 && (kernel_size != 3 || stride != 2)) || has_bias > 1 ||
+            !(epsilon > 0 && isfinite(epsilon))) goto fail;
+        model->info.file_ms += monotonic_ms() - file_start;
+
+        conv_weights *conv = &model->conv[index];
+        conv->input_channels = input_channels;
+        conv->output_channels = output_channels;
+        conv->kernel_size = kernel_size;
+        conv->stride = stride;
+        size_t weights_per_input = (size_t)output_channels * kernel_size * kernel_size;
+        size_t raw_elements = input_channels * weights_per_input;
+        size_t packed_elements = chw32_channels(input_channels) * weights_per_input;
+        size_t bn_elements = (size_t)output_channels * (4 + has_bias);
+        raw_weights = malloc(raw_elements * sizeof(float));
+        bn_parameters = malloc(bn_elements * sizeof(float));
+        conv->packed = allocate_aligned_floats(packed_elements);
+        conv->scale = allocate_aligned_floats(output_channels);
+        conv->shift = allocate_aligned_floats(output_channels);
+        if (!raw_weights || !bn_parameters || !conv->packed || !conv->scale || !conv->shift) {
+            error = ENOMEM;
             goto fail;
         }
-        file_start=ticks();
-        if (!read_exact(f,raw,rk*sizeof(float)) || !read_exact(f,bn,bc*sizeof(float))) goto fail;
-        model->info.file_ms+=ticks()-file_start;
-        for (size_t k=0; k<rk; ++k) if (!isfinite(raw[k])) goto fail;
-        for (size_t k=0; k<bc; ++k) if (!isfinite(bn[k])) goto fail;
-        for (int k=0; k<w->co; ++k) if (!(bn[w->co+k]+eps>0)) goto fail;
-        double pack_start=ticks();
-        chw32_pack_weights(raw,w->ci,w->co,w->k,w->packed);
-        chw32_prepare_bn(bn,bn+w->co,bn+2*w->co,bn+3*w->co,
-                        d[4]?bn+4*w->co:NULL,eps,w->co,w->scale,w->shift);
-        model->info.pack_ms+=ticks()-pack_start;
-        model->info.packed_bytes+=(pk+2*(size_t)w->co)*sizeof(float);
-        for (int k=0; k<w->co; ++k)
-            if (!isfinite(w->scale[k]) || !isfinite(w->shift[k])) goto fail;
-        free(raw); raw=NULL;
-        free(bn); bn=NULL;
+
+        file_start = monotonic_ms();
+        if (!read_exact(file, raw_weights, raw_elements * sizeof(float)) ||
+            !read_exact(file, bn_parameters, bn_elements * sizeof(float))) goto fail;
+        model->info.file_ms += monotonic_ms() - file_start;
+        const float *mean = bn_parameters;
+        const float *variance = bn_parameters + output_channels;
+        const float *gamma = bn_parameters + 2 * output_channels;
+        const float *beta = bn_parameters + 3 * output_channels;
+        const float *bias = has_bias ? bn_parameters + 4 * output_channels : NULL;
+        for (size_t element = 0; element < raw_elements; ++element) {
+            if (!isfinite(raw_weights[element])) goto fail;
+        }
+        for (size_t element = 0; element < bn_elements; ++element) {
+            if (!isfinite(bn_parameters[element])) goto fail;
+        }
+        for (uint32_t channel = 0; channel < output_channels; ++channel) {
+            if (!(variance[channel] + epsilon > 0)) goto fail;
+        }
+
+        /* Pack once and precompute BatchNorm coefficients for the fused epilogue. */
+        double pack_start = monotonic_ms();
+        chw32_pack_weights(raw_weights, input_channels, output_channels, kernel_size, conv->packed);
+        chw32_prepare_bn(mean, variance, gamma, beta, bias, epsilon, output_channels,
+                         conv->scale, conv->shift);
+        model->info.pack_ms += monotonic_ms() - pack_start;
+        model->info.packed_bytes += (packed_elements + 2 * (size_t)output_channels) * sizeof(float);
+        for (uint32_t channel = 0; channel < output_channels; ++channel) {
+            if (!isfinite(conv->scale[channel]) || !isfinite(conv->shift[channel])) goto fail;
+        }
+        free(raw_weights);
+        raw_weights = NULL;
+        free(bn_parameters);
+        bn_parameters = NULL;
     }
-    file_start=ticks();
-    if (fgetc(f)!=EOF || ferror(f)) goto fail;
-    fclose(f);
-    model->info.file_ms+=ticks()-file_start;
+
+    file_start = monotonic_ms();
+    if (fgetc(file) != EOF || ferror(file)) goto fail;
+    fclose(file);
+    model->info.file_ms += monotonic_ms() - file_start;
     return model;
+
 fail:
-    free(raw);
-    free(bn);
+    free(raw_weights);
+    free(bn_parameters);
     y8_unload(model);
-    fclose(f);
-    errno=error;
+    fclose(file);
+    errno = error;
     return NULL;
 }
 
-static int root(y8_context *s, int h, int c) {
-    if (s->num_tensors==MAX_TENSORS || h<=0 || !chw32_channels(c)) {
-        s->error=1;
+/* Graph construction records kernel calls and activation lifetimes once per context. */
+
+static int new_tensor(y8_context *ctx, int side, int channels) {
+    if (ctx->tensor_count == MAX_TENSORS || side <= 0 || !chw32_channels(channels)) {
+        ctx->build_failed = 1;
         return 0;
     }
-    int id=s->num_tensors++;
-    s->tensors[id]=(tensor){h,c,id,INT_MAX,-1,0,(size_t)h*h*chw32_channels(c)};
+    int id = ctx->tensor_count++;
+    ctx->tensors[id] = (tensor){
+        .side = side, .channels = channels, .owner = id,
+        .first_write = INT_MAX, .last_use = -1,
+        .elements = (size_t)side * side * chw32_channels(channels),
+    };
     return id;
 }
 
-static int view(y8_context *s, int id, int first, int c) {
-    tensor parent=s->tensors[id];
-    if (s->num_tensors==MAX_TENSORS || first<0 || c<=0 ||
-        first%32 || c%32 || first+c>parent.c) {
-        s->error=1;
+static int channel_view(y8_context *ctx, int id, int first_channel, int channels) {
+    const tensor parent = ctx->tensors[id];
+    if (ctx->tensor_count == MAX_TENSORS || first_channel < 0 || channels <= 0 ||
+        first_channel % 32 || channels % 32 || first_channel + channels > parent.channels) {
+        ctx->build_failed = 1;
         return 0;
     }
-    int h=parent.h, child=s->num_tensors++;
-    s->tensors[child]=(tensor){h,c,parent.owner,0,0,
-                              parent.offset+(size_t)h*h*first,(size_t)h*h*c};
+    /* Whole CHW32 channel blocks are contiguous, including views of views. */
+    size_t plane = (size_t)parent.side * parent.side;
+    int child = ctx->tensor_count++;
+    ctx->tensors[child] = (tensor){
+        .side = parent.side, .channels = channels, .owner = parent.owner,
+        .offset = parent.offset + plane * first_channel, .elements = plane * channels,
+    };
     return child;
 }
 
-static void emit(y8_context *s, enum kernel kind, int dst, const int src[],
-                 int n, int weight) {
-    if (s->error || s->num_calls==MAX_OPS) { s->error=1; return; }
-    tensor *d=&s->tensors[s->tensors[dst].owner];
-    int i=s->num_calls++;
-    if (d->first==INT_MAX) d->first=i;
-    d->last=i;
-    call *op=&s->calls[i];
-    *op=(call){.kind=kind,.dst=dst,.n=n,.weight=weight};
-    for (int j=0;j<n;++j) {
-        op->src[j]=src[j];
-        s->tensors[s->tensors[src[j]].owner].last=i;
+static void append_operation(y8_context *ctx, enum kernel kind, int output,
+                             const int inputs[], int input_count, int weight_index) {
+    if (ctx->build_failed || ctx->operation_count == MAX_OPS) {
+        ctx->build_failed = 1;
+        return;
+    }
+    int step = ctx->operation_count++;
+    tensor *owner = &ctx->tensors[ctx->tensors[output].owner];
+    if (owner->first_write == INT_MAX) owner->first_write = step;
+    owner->last_use = step;
+
+    operation *op = &ctx->operations[step];
+    *op = (operation){
+        .kind = kind, .output = output, .input_count = input_count, .weight_index = weight_index,
+    };
+    for (int index = 0; index < input_count; ++index) {
+        op->inputs[index] = inputs[index];
+        ctx->tensors[ctx->tensors[inputs[index]].owner].last_use = step;
     }
 }
 
-static int conv_to(y8_context *s,int src,int dst,int c,int k,int stride) {
-    tensor a=s->tensors[src], b=s->tensors[dst];
-    if (s->num_weights>=s->weights->count || b.c!=c || b.h!=(a.h-1)/stride+1) {
-        s->error=1;
-        return dst;
+static int conv_output_side(int input_side, int stride) {
+    return (input_side - 1) / stride + 1;
+}
+
+static int conv_to(y8_context *ctx, int input, int output, int channels, int kernel_size,
+                   int stride) {
+    const tensor source = ctx->tensors[input];
+    const tensor destination = ctx->tensors[output];
+    if (ctx->weights_used >= ctx->weights->count || destination.channels != channels ||
+        destination.side != conv_output_side(source.side, stride)) {
+        ctx->build_failed = 1;
+        return output;
     }
-    const weights *w=&s->weights->conv[s->num_weights];
-    if (w->ci!=a.c || w->co!=c || w->k!=k || w->stride!=stride) {
-        s->error=1;
-        return dst;
+    const conv_weights *weights = &ctx->weights->conv[ctx->weights_used];
+    if (weights->input_channels != source.channels || weights->output_channels != channels ||
+        weights->kernel_size != kernel_size || weights->stride != stride) {
+        ctx->build_failed = 1;
+        return output;
     }
-    int taps=0;
-    for (int y=0; y<b.h; ++y) for (int t=0;t<k;++t)
-        taps+=(unsigned)(y*stride+t-k/2)<(unsigned)a.h;
-    s->info.conv_flops+=2.0*taps*taps*a.c*b.c;
-    emit(s,CONV,dst,&src,1,s->num_weights++);
-    return dst;
-}
 
-static int conv(y8_context *s,int src,int c,int k,int stride) {
-    int dst=root(s,(s->tensors[src].h-1)/stride+1,c);
-    return conv_to(s,src,dst,c,k,stride);
-}
-
-static int concat(y8_context *s,const int src[],int n) {
-    int channels=0;
-    for (int j=0;j<n;++j) channels+=s->tensors[src[j]].c;
-    int dst=root(s,s->tensors[src[0]].h,channels);
-    emit(s,CONCAT,dst,src,n,-1);
-    return dst;
-}
-
-static int c2f(y8_context *s,int src,int c,int n,int skip) {
-    int hidden=c/2, parts[MAX_INPUTS];
-    int group=0, stem;
-    if (s->flags & Y8_DIRECT_C2F) {
-        group=root(s,s->tensors[src].h,(2+n)*hidden);
-        stem=conv_to(s,src,view(s,group,0,c),c,1,1);
-        s->info.avoided_copy_bytes+=2*s->tensors[group].count*sizeof(float);
-    } else stem=conv(s,src,c,1,1);
-    parts[0]=view(s,stem,0,hidden);
-    parts[1]=view(s,stem,hidden,hidden);
-    for (int j=0;j<n;++j) {
-        int in=parts[1+j];
-        int tmp=conv(s,in,hidden,3,1);
-        int out=group ? conv_to(s,tmp,view(s,group,(2+j)*hidden,hidden),hidden,3,1)
-                      : conv(s,tmp,hidden,3,1);
-        if (skip) emit(s,ADD,out,(int[]){out,in},2,-1);
-        parts[2+j]=out;
+    /* The reported FLOP count includes only filter taps inside the image. */
+    int valid_taps = 0;
+    for (int row = 0; row < destination.side; ++row) {
+        for (int tap = 0; tap < kernel_size; ++tap) {
+            int input_row = row * stride + tap - kernel_size / 2;
+            valid_taps += (unsigned)input_row < (unsigned)source.side;
+        }
     }
-    return conv(s,group?group:concat(s,parts,2+n),c,1,1);
+    ctx->info.conv_flops += 2.0 * valid_taps * valid_taps * source.channels * destination.channels;
+    append_operation(ctx, CONV, output, &input, 1, ctx->weights_used++);
+    return output;
 }
 
-static int sppf(y8_context *s,int src) {
-    int parts[4], h=s->tensors[src].h;
-    int group=0;
-    if (s->flags & Y8_DIRECT_SPPF) {
-        group=root(s,h,1024);
-        parts[0]=conv_to(s,src,view(s,group,0,256),256,1,1);
-        s->info.avoided_copy_bytes+=2*s->tensors[group].count*sizeof(float);
-    } else parts[0]=conv(s,src,256,1,1);
-    for (int j=1;j<4;++j) {
-        parts[j]=group?view(s,group,256*j,256):root(s,h,256);
-        emit(s,POOL,parts[j],&parts[j-1],1,-1);
+static int conv(y8_context *ctx, int input, int channels, int kernel_size, int stride) {
+    int output_side = conv_output_side(ctx->tensors[input].side, stride);
+    int output = new_tensor(ctx, output_side, channels);
+    return conv_to(ctx, input, output, channels, kernel_size, stride);
+}
+
+static int concat(y8_context *ctx, const int inputs[], int input_count) {
+    int channels = 0;
+    for (int index = 0; index < input_count; ++index) {
+        channels += ctx->tensors[inputs[index]].channels;
     }
-    return conv(s,group?group:concat(s,parts,4),512,1,1);
+    int output = new_tensor(ctx, ctx->tensors[inputs[0]].side, channels);
+    append_operation(ctx, CONCAT, output, inputs, input_count, -1);
+    return output;
 }
 
-static int upsample(y8_context *s,int src) {
-    const tensor a=s->tensors[src];
-    int dst=root(s,2*a.h,a.c);
-    emit(s,UP,dst,&src,1,-1);
-    return dst;
+static int c2f(y8_context *ctx, int input, int channels, int bottlenecks, int shortcut) {
+    int hidden_channels = channels / 2;
+    int part_count = 2 + bottlenecks;
+    int parts[MAX_INPUTS];
+    int joined = 0;
+    int stem;
+
+    /* Write the two stem halves and each bottleneck into their final concat spans. */
+    if (ctx->flags & Y8_DIRECT_C2F) {
+        joined = new_tensor(ctx, ctx->tensors[input].side, part_count * hidden_channels);
+        stem = conv_to(ctx, input, channel_view(ctx, joined, 0, channels), channels, 1, 1);
+        ctx->info.avoided_copy_bytes += 2 * ctx->tensors[joined].elements * sizeof(float);
+    } else {
+        stem = conv(ctx, input, channels, 1, 1);
+    }
+    parts[0] = channel_view(ctx, stem, 0, hidden_channels);
+    parts[1] = channel_view(ctx, stem, hidden_channels, hidden_channels);
+
+    for (int part = 2; part < part_count; ++part) {
+        int bottleneck_input = parts[part - 1];
+        int intermediate = conv(ctx, bottleneck_input, hidden_channels, 3, 1);
+        int output;
+        if (joined) {
+            int span = channel_view(ctx, joined, part * hidden_channels, hidden_channels);
+            output = conv_to(ctx, intermediate, span, hidden_channels, 3, 1);
+        } else {
+            output = conv(ctx, intermediate, hidden_channels, 3, 1);
+        }
+        /* Residual add can overwrite the second convolution's output in place. */
+        if (shortcut) append_operation(ctx, ADD, output, (int[]){output, bottleneck_input}, 2, -1);
+        parts[part] = output;
+    }
+    if (!joined) joined = concat(ctx, parts, part_count);
+    return conv(ctx, joined, channels, 1, 1);
 }
 
-static int top_join(y8_context *s,int src,int skip,int *upsampled) {
-    if (!(s->flags & Y8_FUSED_TOP_JOIN)) return concat(s,(int[]){src,skip},2);
-    int c=s->tensors[src].c, h=s->tensors[skip].h;
-    int group=root(s,h,c+s->tensors[skip].c);
-    *upsampled=view(s,group,0,c);
-    s->info.avoided_copy_bytes+=2*s->tensors[*upsampled].count*sizeof(float);
-    emit(s,UPCAT,group,(int[]){src,skip},2,-1);
-    return group;
+static int sppf(y8_context *ctx, int input) {
+    enum { REDUCED_CHANNELS = 256, PART_COUNT = 4 };
+    int side = ctx->tensors[input].side;
+    int parts[PART_COUNT];
+    int joined = 0;
+
+    /* 1x1 reduction followed by three serial 5x5 pools. In direct mode all
+     * four outputs share one concat allocation, with disjoint channel spans. */
+    if (ctx->flags & Y8_DIRECT_SPPF) {
+        joined = new_tensor(ctx, side, PART_COUNT * REDUCED_CHANNELS);
+        int span = channel_view(ctx, joined, 0, REDUCED_CHANNELS);
+        parts[0] = conv_to(ctx, input, span, REDUCED_CHANNELS, 1, 1);
+        ctx->info.avoided_copy_bytes += 2 * ctx->tensors[joined].elements * sizeof(float);
+    } else {
+        parts[0] = conv(ctx, input, REDUCED_CHANNELS, 1, 1);
+    }
+    for (int part = 1; part < PART_COUNT; ++part) {
+        parts[part] = joined ? channel_view(ctx, joined, part * REDUCED_CHANNELS, REDUCED_CHANNELS)
+                             : new_tensor(ctx, side, REDUCED_CHANNELS);
+        append_operation(ctx, MAXPOOL, parts[part], &parts[part - 1], 1, -1);
+    }
+    if (!joined) joined = concat(ctx, parts, PART_COUNT);
+    return conv(ctx, joined, 512, 1, 1);
 }
 
-static int bottom_producer(y8_context *s,int src,int c,int skip) {
-    if (!(s->flags & Y8_DIRECT_BOTTOM_JOIN)) return conv(s,src,c,3,2);
-    int group=root(s,s->tensors[skip].h,c+s->tensors[skip].c);
-    int first=view(s,group,0,c);
-    s->info.avoided_copy_bytes+=2*s->tensors[first].count*sizeof(float);
-    return conv_to(s,src,first,c,3,2);
+static int upsample(y8_context *ctx, int input) {
+    const tensor source = ctx->tensors[input];
+    int output = new_tensor(ctx, 2 * source.side, source.channels);
+    append_operation(ctx, UPSAMPLE, output, &input, 1, -1);
+    return output;
 }
 
-static int bottom_join(y8_context *s,int first,int skip) {
-    if (!(s->flags & Y8_DIRECT_BOTTOM_JOIN)) return concat(s,(int[]){first,skip},2);
-    int group=s->tensors[first].owner;
-    int tail=view(s,group,s->tensors[first].c,s->tensors[skip].c);
-    emit(s,CONCAT,tail,&skip,1,-1);
-    return group;
+static int top_down_join(y8_context *ctx, int input, int skip, int *upsample_output) {
+    const int inputs[] = {input, skip};
+    if (!(ctx->flags & Y8_FUSED_TOP_JOIN)) return concat(ctx, inputs, 2);
+
+    /* Upsample directly into the concat output. The first span is the logical
+     * upsample layer output and is exposed as a view for tracing. */
+    int channels = ctx->tensors[input].channels;
+    int joined = new_tensor(ctx, ctx->tensors[skip].side, channels + ctx->tensors[skip].channels);
+    *upsample_output = channel_view(ctx, joined, 0, channels);
+    ctx->info.avoided_copy_bytes += 2 * ctx->tensors[*upsample_output].elements * sizeof(float);
+    append_operation(ctx, UPCONCAT, joined, inputs, 2, -1);
+    return joined;
 }
 
-static void graph(y8_context *s,int side) {
-    root(s,side,3);
-    int *l=s->layers;
-    for (int i=0;i<Y8_LAYERS;++i) {
-        int a=i?l[i-1]:0, out;
-        int start=s->num_calls;
-        switch(i) {
-        case 0: out=conv(s,a,32,3,2); break;
-        case 1: out=conv(s,a,64,3,2); break;
-        case 2: out=c2f(s,a,64,1,1); break;
-        case 3: out=conv(s,a,128,3,2); break;
-        case 4: out=c2f(s,a,128,2,1); break;
-        case 5: out=conv(s,a,256,3,2); break;
-        case 6: out=c2f(s,a,256,2,1); break;
-        case 7: out=conv(s,a,512,3,2); break;
-        case 8: out=c2f(s,a,512,1,1); break;
-        case 9: out=sppf(s,a); break;
-        case 10: case 13:
-            if (s->flags & Y8_FUSED_TOP_JOIN) { l[i]=a; continue; }
-            out=upsample(s,a);
+static int bottom_up_downsample(y8_context *ctx, int input, int channels, int skip) {
+    if (!(ctx->flags & Y8_DIRECT_BOTTOM_JOIN)) return conv(ctx, input, channels, 3, 2);
+
+    /* Reserve the join output early so the stride-2 conv writes its first span. */
+    int joined = new_tensor(ctx, ctx->tensors[skip].side, channels + ctx->tensors[skip].channels);
+    int first_span = channel_view(ctx, joined, 0, channels);
+    ctx->info.avoided_copy_bytes += 2 * ctx->tensors[first_span].elements * sizeof(float);
+    return conv_to(ctx, input, first_span, channels, 3, 2);
+}
+
+static int bottom_up_join(y8_context *ctx, int downsampled, int skip) {
+    if (!(ctx->flags & Y8_DIRECT_BOTTOM_JOIN)) return concat(ctx, (int[]){downsampled, skip}, 2);
+
+    /* Only the saved skip needs copying. The downsampled span is already in place. */
+    int joined = ctx->tensors[downsampled].owner;
+    int skip_span = channel_view(ctx, joined, ctx->tensors[downsampled].channels,
+                                 ctx->tensors[skip].channels);
+    append_operation(ctx, CONCAT, skip_span, &skip, 1, -1);
+    return joined;
+}
+
+static void build_graph(y8_context *ctx, int side) {
+    /* Tensor 0 describes the caller-owned RGB input. */
+    new_tensor(ctx, side, 3);
+    int *outputs = ctx->layer_outputs;
+    for (int layer = 0; layer < Y8_LAYERS; ++layer) {
+        int input = layer ? outputs[layer - 1] : 0;
+        int first_operation = ctx->operation_count;
+        int output;
+        switch (layer) {
+        /* Backbone: downsample to strides 8, 16, and 32 and retain their features. */
+        case 0:           output = conv(ctx, input, 32, 3, 2); break;
+        case 1:           output = conv(ctx, input, 64, 3, 2); break;
+        case 2:           output = c2f(ctx, input, 64, 1, 1); break;
+        case 3:           output = conv(ctx, input, 128, 3, 2); break;
+        case BACKBONE_P3: output = c2f(ctx, input, 128, 2, 1); break;
+        case 5:           output = conv(ctx, input, 256, 3, 2); break;
+        case BACKBONE_P4: output = c2f(ctx, input, 256, 2, 1); break;
+        case 7:           output = conv(ctx, input, 512, 3, 2); break;
+        case 8:           output = c2f(ctx, input, 512, 1, 1); break;
+        case BACKBONE_P5: output = sppf(ctx, input); break;
+
+        /* Top-down neck: upsample twice and join the matching backbone features. */
+        case UPSAMPLE_P5:
+        case UPSAMPLE_P4:
+            if (ctx->flags & Y8_FUSED_TOP_JOIN) {
+                /* Pass the low-resolution tensor to the fused join at the next layer. */
+                outputs[layer] = input;
+                continue;
+            }
+            output = upsample(ctx, input);
             break;
-        case 11: out=top_join(s,a,l[6],&l[10]); break;
-        case 12: out=c2f(s,a,256,1,0); break;
-        case 14: out=top_join(s,a,l[4],&l[13]); break;
-        case 15: out=c2f(s,a,128,1,0); break;
-        case 16: out=bottom_producer(s,a,128,l[12]); break;
-        case 17: out=bottom_join(s,a,l[12]); break;
-        case 18: out=c2f(s,a,256,1,0); break;
-        case 19: out=bottom_producer(s,a,256,l[9]); break;
-        case 20: out=bottom_join(s,a,l[9]); break;
-        default: out=c2f(s,a,512,1,0); break;
+        case 11:
+            output = top_down_join(ctx, input, outputs[BACKBONE_P4], &outputs[UPSAMPLE_P5]);
+            break;
+        case TOP_DOWN_P4: output = c2f(ctx, input, 256, 1, 0); break;
+        case 14:
+            output = top_down_join(ctx, input, outputs[BACKBONE_P3], &outputs[UPSAMPLE_P4]);
+            break;
+        case OUTPUT_P3: output = c2f(ctx, input, 128, 1, 0); break;
+
+        /* Bottom-up neck: downsample P3 and P4 to build the next detection scales. */
+        case 16:        output = bottom_up_downsample(ctx, input, 128, outputs[TOP_DOWN_P4]); break;
+        case 17:        output = bottom_up_join(ctx, input, outputs[TOP_DOWN_P4]); break;
+        case OUTPUT_P4: output = c2f(ctx, input, 256, 1, 0); break;
+        case 19:        output = bottom_up_downsample(ctx, input, 256, outputs[BACKBONE_P5]); break;
+        case 20:        output = bottom_up_join(ctx, input, outputs[BACKBONE_P5]); break;
+        case OUTPUT_P5: output = c2f(ctx, input, 512, 1, 0); break;
+        default: ctx->build_failed = 1; return;
         }
-        if (s->error) return;
-        l[i]=out;
-        for (int j=start;j<s->num_calls;++j) s->calls[j].layer=i;
-        s->calls[s->num_calls-1].last_in_layer=1;
+        if (ctx->build_failed) return;
+        outputs[layer] = output;
+        for (int step = first_operation; step < ctx->operation_count; ++step) {
+            ctx->operations[step].layer = layer;
+        }
+        ctx->operations[ctx->operation_count - 1].last_in_layer = 1;
     }
-    for (int i=15;i<Y8_LAYERS;i+=3)
-        s->tensors[s->tensors[l[i]].owner].last=s->num_calls;
+
+    /* Keep all three detection features available after the final kernel. */
+    const int feature_layers[] = {OUTPUT_P3, OUTPUT_P4, OUTPUT_P5};
+    for (size_t index = 0; index < sizeof(feature_layers) / sizeof(feature_layers[0]); ++index) {
+        int feature = outputs[feature_layers[index]];
+        ctx->tensors[ctx->tensors[feature].owner].last_use = ctx->operation_count;
+    }
 }
 
-static size_t place(y8_context *s) {
-    size_t high=0, peak=0;
-    for (int step=0;step<=s->num_calls;++step) {
-        size_t live=0;
-        for (int i=1;i<s->num_tensors;++i) {
-            tensor *t=&s->tensors[i];
-            if (t->owner!=i || t->first>step || t->last<step) continue;
-            live+=t->count;
-            if (t->first!=step) continue;
-            /* A source and destination at the same operation are live together. */
-            size_t off=0, next;
-            do {
-                next=off;
-                for (int j=1;j<s->num_tensors;++j) {
-                    const tensor *u=&s->tensors[j];
-                    if (u->owner!=j || u->last<step ||
-                        u->first>step || (u->first==step && j>=i)) continue;
-                    const size_t end=u->offset+u->count;
-                    if (off<end && u->offset<off+t->count && end>next) next=end;
-                }
-                if (next==off) break;
-                off=next;
-            } while (1);
-            t->offset=off;
-            if (off+t->count>high) high=off+t->count;
+static size_t find_arena_offset(const y8_context *ctx, int id, int step) {
+    size_t elements = ctx->tensors[id].elements;
+    size_t offset = 0;
+    for (;;) {
+        size_t next_offset = offset;
+        for (int other_id = 1; other_id < ctx->tensor_count; ++other_id) {
+            const tensor *other = &ctx->tensors[other_id];
+            if (other->owner != other_id || other->last_use < step ||
+                other->first_write > step || (other->first_write == step && other_id >= id)) {
+                continue;
+            }
+            size_t other_end = other->offset + other->elements;
+            if (offset < other_end && other->offset < offset + elements && other_end > next_offset) {
+                next_offset = other_end;
+            }
         }
-        if (live>peak) peak=live;
+        if (next_offset == offset) return offset;
+        offset = next_offset;
     }
-    s->info.peak_live_bytes=peak*sizeof(float);
-    return high;
 }
 
-y8_context *y8_create(const y8_weights *w,int side,unsigned flags) {
-    if (!w || side<32 || side>2048 || side%32 || flags>15) {
-        errno=EINVAL;
+static size_t plan_arena(y8_context *ctx) {
+    size_t arena_elements = 0;
+    size_t peak_live_elements = 0;
+    for (int step = 0; step <= ctx->operation_count; ++step) {
+        size_t live_elements = 0;
+        for (int id = 1; id < ctx->tensor_count; ++id) {
+            tensor *activation = &ctx->tensors[id];
+            if (activation->owner != id || activation->first_write > step ||
+                activation->last_use < step) continue;
+            live_elements += activation->elements;
+            if (activation->first_write != step) continue;
+
+            /* Reuse storage after its last use. Inputs and outputs of the same
+             * operation are live together unless an explicit view aliases them. */
+            activation->offset = find_arena_offset(ctx, id, step);
+            size_t end = activation->offset + activation->elements;
+            if (end > arena_elements) arena_elements = end;
+        }
+        if (live_elements > peak_live_elements) peak_live_elements = live_elements;
+    }
+    ctx->info.peak_live_bytes = peak_live_elements * sizeof(float);
+    return arena_elements;
+}
+
+y8_context *y8_create(const y8_weights *weights, int side, unsigned flags) {
+    if (!weights || side < 32 || side > 2048 || side % 32 || flags > 15) {
+        errno = EINVAL;
         return NULL;
     }
-    y8_context *s=calloc(1,sizeof(*s));
-    if (!s) return NULL;
-    s->weights=w;
-    s->flags=flags;
-    graph(s,side);
-    if (s->error || s->num_weights!=w->count) {
-        free(s);
-        errno=EINVAL;
+    y8_context *ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) return NULL;
+    ctx->weights = weights;
+    ctx->flags = flags;
+    build_graph(ctx, side);
+    if (ctx->build_failed || ctx->weights_used != weights->count) {
+        free(ctx);
+        errno = EINVAL;
         return NULL;
     }
-    size_t count=place(s);
-    s->arena=allocate(count);
-    if (!s->arena) { free(s); return NULL; }
-    memset(s->arena,0,count*sizeof(float));
-    s->info.arena_bytes=count*sizeof(float);
-    s->info.input_bytes=s->tensors[0].count*sizeof(float);
-    return s;
+
+    size_t elements = plan_arena(ctx);
+    ctx->arena = allocate_aligned_floats(elements);
+    if (!ctx->arena) {
+        free(ctx);
+        return NULL;
+    }
+    memset(ctx->arena, 0, elements * sizeof(float));
+    ctx->info.arena_bytes = elements * sizeof(float);
+    ctx->info.input_bytes = ctx->tensors[0].elements * sizeof(float);
+    return ctx;
 }
 
-void y8_destroy(y8_context *s) {
-    if (!s) return;
-    free(s->arena);
-    free(s);
+void y8_destroy(y8_context *ctx) {
+    if (!ctx) return;
+    free(ctx->arena);
+    free(ctx);
 }
 
-int y8_info(const y8_context *s,y8_buffer_info *info) {
-    if (!s || !info) return -1;
-    *info=s->info;
+int y8_info(const y8_context *ctx, y8_buffer_info *info) {
+    if (!ctx || !info) return -1;
+    *info = ctx->info;
     return 0;
 }
 
-static float *location(const y8_context *s,int id) {
-    tensor t=s->tensors[id];
-    size_t offset=t.offset;
-    if (t.owner!=id) offset+=s->tensors[t.owner].offset;
-    return s->arena+offset;
+/* Inference replays the planned operations using the same arena on every call. */
+
+static float *tensor_data(const y8_context *ctx, int id) {
+    const tensor activation = ctx->tensors[id];
+    size_t offset = activation.offset;
+    if (activation.owner != id) offset += ctx->tensors[activation.owner].offset;
+    return ctx->arena + offset;
 }
 
-static void execute(const y8_context *s,const call *op,const float *rgb,int threads,int interleaved) {
-    const int a=op->src[0];
-    const float *src=a?location(s,a):rgb;
-    float *dst=location(s,op->dst);
-    const tensor t=s->tensors[a];
+static void execute_operation(const y8_context *ctx, const operation *op, const float *rgb,
+                              int threads, int direct_rgb) {
+    int input = op->inputs[0];
+    const float *source = input ? tensor_data(ctx, input) : rgb;
+    float *destination = tensor_data(ctx, op->output);
+    const tensor shape = ctx->tensors[input];
     switch (op->kind) {
     case CONV: {
-        const weights *w=&s->weights->conv[op->weight];
-        if (interleaved && !a)
-            chw32_stem_rgb(src,t.h,t.h,w->packed,w->scale,w->shift,dst,threads);
-        else
-            chw32_conv(src,t.h,t.h,t.c,w->packed,w->co,w->k,w->stride,w->scale,w->shift,dst,threads);
+        const conv_weights *weights = &ctx->weights->conv[op->weight_index];
+        if (direct_rgb && !input) {
+            /* The stem reads HWC RGB directly and writes CHW32, avoiding a packed input. */
+            chw32_stem_rgb(source, shape.side, shape.side, weights->packed, weights->scale,
+                           weights->shift, destination, threads);
+        } else {
+            chw32_conv(source, shape.side, shape.side, shape.channels, weights->packed,
+                       weights->output_channels, weights->kernel_size, weights->stride,
+                       weights->scale, weights->shift, destination, threads);
+        }
         break;
     }
     case ADD:
-        chw32_add(src,location(s,op->src[1]),t.h,t.h,t.c,dst,threads);
+        chw32_add(source, tensor_data(ctx, op->inputs[1]), shape.side, shape.side,
+                  shape.channels, destination, threads);
         break;
     case CONCAT: {
         chw32_view parts[MAX_INPUTS];
-        for (int i=0;i<op->n;++i)
-            parts[i]=(chw32_view){location(s,op->src[i]),s->tensors[op->src[i]].c};
-        chw32_concat(parts,op->n,t.h,t.h,dst,threads);
+        for (int index = 0; index < op->input_count; ++index) {
+            int part = op->inputs[index];
+            parts[index] = (chw32_view){tensor_data(ctx, part), ctx->tensors[part].channels};
+        }
+        chw32_concat(parts, op->input_count, shape.side, shape.side, destination, threads);
         break;
     }
-    case POOL: chw32_maxpool5(src,t.h,t.h,t.c,dst,threads); break;
-    case UP: chw32_upsample2(src,t.h,t.h,t.c,dst,threads); break;
-    case UPCAT:
-        chw32_upconcat2(src,t.h,t.h,t.c,location(s,op->src[1]),
-                       s->tensors[op->src[1]].c,dst,threads);
+    case MAXPOOL:
+        chw32_maxpool5(source, shape.side, shape.side, shape.channels, destination, threads);
         break;
+    case UPSAMPLE:
+        chw32_upsample2(source, shape.side, shape.side, shape.channels, destination, threads);
+        break;
+    case UPCONCAT: {
+        int skip = op->inputs[1];
+        chw32_upconcat2(source, shape.side, shape.side, shape.channels, tensor_data(ctx, skip),
+                        ctx->tensors[skip].channels, destination, threads);
+        break;
+    }
     }
 }
 
-static double ticks(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC_RAW,&t);
-    return 1000.0*t.tv_sec + t.tv_nsec*1e-6;
+static int trace_layer(const y8_context *ctx, int layer, y8_trace trace, void *trace_data) {
+    int output = ctx->layer_outputs[layer];
+    const tensor shape = ctx->tensors[output];
+    return trace(layer, tensor_data(ctx, output), shape.side, shape.channels, trace_data);
 }
 
-static int trace_layer(const y8_context *s,int layer,y8_trace trace,void *data) {
-    int id=s->layers[layer];
-    tensor d=s->tensors[id];
-    return trace(layer,location(s,id),d.h,d.c,data);
-}
+static int run_graph(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
+                     void *trace_data, y8_profile *profile, int direct_rgb) {
+    if (!ctx) return -1;
+    ctx->features_ready = 0;
+    if (!rgb || (!direct_rgb && (uintptr_t)rgb % 64) || threads < 1 || threads > 8) return -1;
+    if (profile) memset(profile, 0, sizeof(*profile));
 
-static int run(y8_context *s,const float *rgb,int threads,y8_trace trace,
-               void *data,y8_profile *profile,int interleaved) {
-    if (!s) return -1;
-    s->ready=0;
-    if (!rgb || (!interleaved && (uintptr_t)rgb%64) || threads<1 || threads>8) return -1;
-    if (profile) memset(profile,0,sizeof(*profile));
-    for (int i=0;i<s->num_calls;++i) {
-        const call *op=&s->calls[i];
-        double start=profile?ticks():0;
-        execute(s,op,rgb,threads,interleaved);
+    for (int step = 0; step < ctx->operation_count; ++step) {
+        const operation *op = &ctx->operations[step];
+        double start = profile ? monotonic_ms() : 0;
+        execute_operation(ctx, op, rgb, threads, direct_rgb);
         if (profile) {
-            double ms=ticks()-start;
-            profile->layer_ms[op->layer]+=ms;
-            profile->kernel_ms[op->kind]+=ms;
+            double duration_ms = monotonic_ms() - start;
+            profile->layer_ms[op->layer] += duration_ms;
+            profile->kernel_ms[op->kind] += duration_ms;
             ++profile->calls[op->kind];
         }
         if (trace && op->last_in_layer) {
-            if (op->kind==UPCAT && trace_layer(s,op->layer-1,trace,data)) return -1;
-            if (trace_layer(s,op->layer,trace,data)) return -1;
+            /* The fused join produces two logical layers in one kernel call. */
+            if (op->kind == UPCONCAT && trace_layer(ctx, op->layer - 1, trace, trace_data)) return -1;
+            if (trace_layer(ctx, op->layer, trace, trace_data)) return -1;
         }
     }
-    s->ready=1;
+    ctx->features_ready = 1;
     return 0;
 }
 
-int y8_run(y8_context *s,const float *rgb,int threads,y8_trace trace,
-           void *data,y8_profile *profile) {
-    return run(s,rgb,threads,trace,data,profile,0);
+int y8_run(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
+           void *trace_data, y8_profile *profile) {
+    return run_graph(ctx, rgb, threads, trace, trace_data, profile, 0);
 }
 
-int y8_run_rgb(y8_context *s,const float *rgb,int threads,y8_trace trace,
-               void *data,y8_profile *profile) {
-    return run(s,rgb,threads,trace,data,profile,1);
+int y8_run_rgb(y8_context *ctx, const float *rgb, int threads, y8_trace trace,
+               void *trace_data, y8_profile *profile) {
+    return run_graph(ctx, rgb, threads, trace, trace_data, profile, 1);
 }
 
-const float *y8_feature(const y8_context *s,int layer) {
-    if (!s || !s->ready || (layer!=15 && layer!=18 && layer!=21)) return NULL;
-    return location(s,s->layers[layer]);
+const float *y8_feature(const y8_context *ctx, int layer) {
+    if (!ctx || !ctx->features_ready ||
+        (layer != OUTPUT_P3 && layer != OUTPUT_P4 && layer != OUTPUT_P5)) return NULL;
+    return tensor_data(ctx, ctx->layer_outputs[layer]);
 }
 
-int y8_openmp_control(int threads,int repeats,int cpus[8],double *us) {
-    if (threads<1 || threads>8 || repeats<=0 || !cpus || !us) return -1;
-    int count=0;
+int y8_openmp_control(int threads, int repeats, int cpus[8], double *us) {
+    if (threads < 1 || threads > 8 || repeats <= 0 || !cpus || !us) return -1;
+    int count = 0;
     #pragma omp parallel num_threads(threads)
     {
-        int id=omp_get_thread_num();
-        cpus[id]=sched_getcpu();
-        if (!id) count=omp_get_num_threads();
+        int worker = omp_get_thread_num();
+        cpus[worker] = sched_getcpu();
+        if (!worker) count = omp_get_num_threads();
     }
-    double start=ticks();
-    for (int i=0;i<repeats;++i) {
+    double start = monotonic_ms();
+    for (int trial = 0; trial < repeats; ++trial) {
         #pragma omp parallel num_threads(threads)
         {
             __asm__ volatile("" ::: "memory");
         }
     }
-    *us=(ticks()-start)*1000/repeats;
+    *us = (monotonic_ms() - start) * 1000 / repeats;
     return count;
 }

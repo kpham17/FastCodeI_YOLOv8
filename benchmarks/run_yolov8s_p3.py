@@ -23,6 +23,8 @@ import torch
 
 
 ROOT=Path(__file__).resolve().parents[1]
+GRAPH_DISPATCH = (r"^        (?:(?P<legacy>execute\(s,op,rgb,threads(?:,interleaved)?\))"
+                  r"|execute_operation\(ctx, op, rgb, threads, direct_rgb\));$")
 
 
 def compile_library(source,output,profile):
@@ -32,12 +34,12 @@ def compile_library(source,output,profile):
     if profile:
         instrumented=output.with_suffix(".c")
         s=graph.read_text()
-        key=r"^        execute\(s,op,rgb,threads(?:,interleaved)?\);$"
         def observe(match):
+            weight_field = "weight" if match.group("legacy") else "weight_index"
             return ("        const double start_conv=op->kind==CONV?p3_wall():0;\n"
                     +match.group()+"\n"
-                    "        if (op->kind==CONV) p3_conv_ms[op->weight]=p3_wall()-start_conv;")
-        s,count=re.subn(key,observe,s,flags=re.MULTILINE)
+                    f"        if (op->kind==CONV) p3_conv_ms[op->{weight_field}]=p3_wall()-start_conv;")
+        s,count=re.subn(GRAPH_DISPATCH,observe,s,flags=re.MULTILINE)
         if count!=1:
             raise RuntimeError("could not locate graph dispatch")
         instrumented.write_text("extern double p3_conv_ms[64],p3_wall(void);\n"+s)
